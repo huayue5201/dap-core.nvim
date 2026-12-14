@@ -16,8 +16,8 @@ local Tree = require("dap-ui.panel.tree")
 
 local M = {}
 
-local SECTIONS = { "stack", "breakpoints", "console" }
-local TITLES = { stack = "栈", breakpoints = "断点", console = "输出" }
+local SECTIONS = { "stack", "breakpoints", "watch", "console" }
+local TITLES = { stack = "栈", breakpoints = "断点", watch = "监视", console = "输出" }
 
 local model, view
 local core_ref
@@ -115,6 +115,8 @@ local function handle_row(row)
 		end
 	elseif row.kind == "breakpoint" then
 		ui_core().apply({ type = "breakpoint.toggle", id = row.node.id })
+	elseif row.kind == "watch" and row.watch then
+		ui_core().apply({ type = "watch.toggle", id = row.watch.id })
 	end
 end
 
@@ -135,7 +137,13 @@ local function keymaps(bufnr)
 		M.next_section(-1)
 	end, "dap-ui: 上一个 section")
 	map("r", function()
-		model:refresh_values()
+		if current_section() == "watch" then
+			ui_core().refresh_watches({}, function()
+				redraw()
+			end)
+		else
+			model:refresh_values()
+		end
 	end, "dap-ui: 重新求值")
 	map("q", function()
 		M.close()
@@ -144,27 +152,44 @@ local function keymaps(bufnr)
 		redraw()
 	end, "dap-ui: 重绘")
 	map("e", function()
-		if current_section() == "breakpoints" then
+		local section = current_section()
+		if section == "breakpoints" then
 			M.edit_current()
+		elseif section == "watch" then
+			M.edit_watch()
 		else
 			M.prompt_repl()
 		end
-	end, "dap-ui: 编辑断点 / 输入表达式（REPL）")
+	end, "dap-ui: 编辑断点 / 监视表达式 / REPL")
 	map("x", function()
-		if current_section() == "breakpoints" then
+		local section = current_section()
+		if section == "breakpoints" then
 			M.delete_current()
+		elseif section == "watch" then
+			M.delete_watch()
 		end
-	end, "dap-ui: 删除断点")
+	end, "dap-ui: 删除断点 / 监视表达式")
+	map("a", function()
+		if current_section() == "watch" then
+			M.add_watch()
+		end
+	end, "dap-ui: 添加监视表达式")
 	map("<Space>", function()
+		local row = view:current_row()
 		if current_section() == "breakpoints" then
-			handle_row(view:current_row())
+			handle_row(row)
+		elseif current_section() == "watch" and row and row.watch then
+			M.toggle_watch(row.watch)
 		end
-	end, "dap-ui: 启用/禁用断点")
+	end, "dap-ui: 启用/禁用断点 / 监视表达式")
 	map("c", function()
-		if current_section() == "console" then
+		local section = current_section()
+		if section == "console" then
 			model:console_clear()
+		elseif section == "watch" then
+			M.clear_watches()
 		end
-	end, "dap-ui: 清空输出")
+	end, "dap-ui: 清空输出 / 监视")
 end
 
 function M.next_section(delta)
@@ -286,6 +311,83 @@ function M.delete_current()
 	ui_core().apply({ type = "breakpoint.remove", id = row.node.id })
 end
 
+--- 加一个监视表达式（复用同一张单字段表单）。
+function M.add_watch(expression)
+	if expression then
+		ui_core().apply({ type = "watch.add", expression = expression })
+		return
+	end
+	prompt._open({
+		title = "添加监视表达式",
+		fields = { { key = "expression", label = "表达式" } },
+		values = { expression = prompt.last_history("watch") or "" },
+		on_submit = function(values)
+			local expr = values.expression
+			if not expr or expr == "" then
+				return
+			end
+			prompt.push_history("watch", expr)
+			ui_core().apply({ type = "watch.add", expression = expr })
+			M.show_watch()
+		end,
+	})
+end
+
+function M.edit_watch(w)
+	local row = view and view:current_row()
+	w = w or (row and row.watch) or nil
+	if not w then
+		vim.notify("dap-ui: 光标不在监视行上", vim.log.levels.INFO)
+		return
+	end
+	prompt._open({
+		title = "编辑监视表达式",
+		fields = { { key = "expression", label = "表达式" } },
+		values = { expression = w.expression },
+		on_submit = function(values)
+			local expr = values.expression
+			if not expr or expr == "" or expr == w.expression then
+				return
+			end
+			-- 没有改表达式这个意图：删掉旧的、加一条新的（结果会重新求值）
+			ui_core().apply({ type = "watch.remove", id = w.id })
+			ui_core().apply({ type = "watch.add", expression = expr })
+		end,
+	})
+end
+
+function M.delete_watch(w)
+	local row = view and view:current_row()
+	w = w or (row and row.watch) or nil
+	if not w then
+		return
+	end
+	ui_core().apply({ type = "watch.remove", id = w.id })
+end
+
+function M.toggle_watch(w)
+	if w then
+		ui_core().apply({ type = "watch.toggle", id = w.id })
+	end
+end
+
+function M.clear_watches()
+	ui_core().apply({ type = "watch.clear" })
+end
+
+function M.show_watch()
+	for i, name in ipairs(SECTIONS) do
+		if name == "watch" then
+			section_idx = i
+		end
+	end
+	model:set_section(current_section())
+	if not M.is_open() then
+		M.open()
+	end
+	redraw()
+end
+
 --- 异常断点：用同一个表单骨架做多选（filter 来自 snapshot.exception_filters）。
 function M.exceptions()
 	local snap = ui_core().snapshot()
@@ -326,6 +428,12 @@ function M.exceptions()
 end
 
 --- 切到输出 section。
+local function watch_row(row)
+	if row and row.kind == "watch" and row.watch then
+		ui_core().apply({ type = "watch.toggle", id = row.watch.id })
+	end
+end
+
 function M.show_console()
 	for i, name in ipairs(SECTIONS) do
 		if name == "console" then

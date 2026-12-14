@@ -35,6 +35,13 @@ local REQUIRED = {
 	["config.schema"] = { "adapter_type" },
 	["config.set_filetype"] = { "filetype" },
 	["session.launch_compound"] = { "name" },
+	["session.resume"] = {},
+	["session.pause"] = {},
+	["session.step"] = { "kind" },
+	["watch.add"] = { "expression" },
+	["watch.remove"] = { "id" },
+	["watch.toggle"] = { "id" },
+	["watch.clear"] = {},
 }
 
 -- 参数契约也公开：UI/AI 的工具描述从这一份派生，不另立真相源
@@ -96,6 +103,22 @@ end
 ---@param ctx { breakpoints:table, session:table }
 ---@param intent table
 ---@return table|nil result, table|nil err
+--- 会话控制（resume/pause/step）要的线程：优先"停住的那个"。
+local function control_thread(s, intent)
+	if intent and intent.thread_id ~= nil then
+		return intent.thread_id
+	end
+	if s.stopped and s.stopped.thread_id then
+		return s.stopped.thread_id
+	end
+	if s.threads_by_id then
+		for tid in pairs(s.threads_by_id) do
+			return tid
+		end
+	end
+	return nil
+end
+
 function M.apply(ctx, intent)
 	if type(intent) ~= "table" or type(intent.type) ~= "string" then
 		return nil, Err.new("invalid_intent", "intent.type is required")
@@ -249,6 +272,90 @@ function M.apply(ctx, intent)
 		ctx.session = target
 		ctx.bus:emit("session.focus", { session_id = target.id })
 		return { session_id = target.id, phase = target:phase() }
+	elseif intent.type == "session.resume" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		local tid = control_thread(target, intent)
+		if not tid then
+			return nil, Err.new("no_thread", "session has no thread to continue", { session_id = target.id })
+		end
+		local ok, err = target:continue(tid)
+		if ok == nil and err then
+			return nil, err
+		end
+		return { session_id = target.id, thread_id = tid }
+	elseif intent.type == "session.pause" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		local tid = control_thread(target, intent)
+		if not tid then
+			return nil, Err.new("no_thread", "session has no thread to pause", { session_id = target.id })
+		end
+		local ok, err = target:pause(tid)
+		if ok == nil and err then
+			return nil, err
+		end
+		return { session_id = target.id, thread_id = tid }
+	elseif intent.type == "session.step" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		local tid = control_thread(target, intent)
+		if not tid then
+			return nil, Err.new("no_thread", "session has no thread to step", { session_id = target.id })
+		end
+		local ok, err = target:step(intent.kind, tid)
+		if ok == nil and err then
+			return nil, err
+		end
+		return { session_id = target.id, thread_id = tid, kind = intent.kind }
+	elseif intent.type == "watch.add" then
+		if not ctx.watches then
+			return nil, Err.new("invalid_context", "watch intents need ctx.watches")
+		end
+		local w, werr = ctx.watches:add(intent.expression, { label = intent.label, force = intent.force })
+		if not w then
+			return nil, werr
+		end
+		-- 已经是停住状态：立刻求值，别让用户看到一行"—"等下一次断点
+		local s = ctx.session
+		if s and s.phase and s:phase() == "stopped" then
+			ctx.watches:refresh(s, { thread_id = s.stopped and s.stopped.thread_id })
+		end
+		return { watch = w }
+	elseif intent.type == "watch.remove" then
+		if not ctx.watches then
+			return nil, Err.new("invalid_context", "watch intents need ctx.watches")
+		end
+		local w, werr = ctx.watches:remove(intent.id)
+		if not w then
+			return nil, werr
+		end
+		return { watch = w }
+	elseif intent.type == "watch.toggle" then
+		if not ctx.watches then
+			return nil, Err.new("invalid_context", "watch intents need ctx.watches")
+		end
+		local w, werr = ctx.watches:toggle(intent.id)
+		if not w then
+			return nil, werr
+		end
+		local s = ctx.session
+		if w.enabled and s and s.phase and s:phase() == "stopped" then
+			ctx.watches:refresh(s, { thread_id = s.stopped and s.stopped.thread_id })
+		end
+		return { watch = w }
+	elseif intent.type == "watch.clear" then
+		if not ctx.watches then
+			return nil, Err.new("invalid_context", "watch intents need ctx.watches")
+		end
+		ctx.watches:clear()
+		return { count = 0 }
 	elseif intent.type == "session.stop" then
 		local target, perr = pick_session(ctx, intent.session_id)
 		if not target then

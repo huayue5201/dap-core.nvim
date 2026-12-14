@@ -90,6 +90,47 @@ local META = {
 			args = { type = "table", desc = "重启参数" },
 		},
 	},
+	["session.resume"] = {
+		desc = "继续运行（continue）。线程省略时用当前停住的那个。",
+		params = {
+			session_id = { type = "string", desc = "会话 id（默认活跃会话）" },
+			thread_id = { type = "integer", desc = "线程 id" },
+		},
+	},
+	["session.pause"] = {
+		desc = "暂停正在运行的会话（pause）。",
+		params = {
+			session_id = { type = "string", desc = "会话 id" },
+			thread_id = { type = "integer", desc = "线程 id" },
+		},
+	},
+	["session.step"] = {
+		desc = '单步；kind = "next" | "stepIn" | "stepOut" | "stepBack"。',
+		params = {
+			kind = { type = "string", desc = "next|stepIn|stepOut|stepBack" },
+			session_id = { type = "string", desc = "会话 id" },
+			thread_id = { type = "integer", desc = "线程 id" },
+		},
+	},
+	["watch.add"] = {
+		desc = "加一个监视表达式；每次停住按当前帧求值（同表达式自动去重）。",
+		params = {
+			expression = { type = "string", desc = "如 retries、len(items)" },
+			label = { type = "string", desc = "显示名（可选）" },
+		},
+	},
+	["watch.remove"] = {
+		desc = "删掉一个监视表达式。",
+		params = { id = { type = "string", desc = "watch id" } },
+	},
+	["watch.toggle"] = {
+		desc = "启用/停用监视表达式（停用会清掉上次结果）。",
+		params = { id = { type = "string", desc = "watch id" } },
+	},
+	["watch.clear"] = {
+		desc = "清空所有监视表达式。",
+		params = {},
+	},
 	["session.request"] = {
 		desc = "发任意 DAP 请求（逃生口）。回包与错误同样走 cb/事件，不会抛异常。",
 		params = {

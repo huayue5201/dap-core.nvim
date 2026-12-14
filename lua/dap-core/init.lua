@@ -11,6 +11,7 @@ local Err = require("dap-core.error")
 local env_mod = require("dap-core.env")
 local intent_mod = require("dap-core.intent")
 local breakpoint_mod = require("dap-core.breakpoint")
+local watch_mod = require("dap-core.watch")
 local Session = require("dap-core.session")
 local Config = require("dap-core.config")
 local Adapters = require("dap-core.adapters")
@@ -101,6 +102,7 @@ function M.setup(opts)
 		sessions = sessions,
 		new_session = new_session,
 		configs = configs,
+		watches = watch_mod.new({ bus = bus }),
 		adapters = Adapters,
 		opts = opts,
 	}
@@ -142,8 +144,25 @@ function M.setup(opts)
 		end)
 	end
 
-	-- 断点落盘：只在"用户意图"变化时写，去抖 300ms（verified 回写也会触发，
-	-- 但那次写出的内容与之前完全相同，所以这只是浪费一次写而不是错）
+	-- 停止即求值 watch（core 持有列表，UI/AI 只读）；离开 stopped 就清结果，
+	-- 因为"上次停住时的值"在继续运行后已经不代表任何东西。
+	bus:on("session.stopped", function(p)
+		local w = ctx.watches
+		local target = sessions[p.session_id] or session
+		if w and w:count() > 0 then
+			env_mod.get().schedule(function()
+				if target and target:phase() == "stopped" then
+					w:refresh(target, { thread_id = p.thread_id })
+				end
+			end)
+		end
+	end)
+	for _, ev in ipairs({ "session.continued", "session.exited", "session.terminated" }) do
+		bus:on(ev, function()
+			ctx.watches:reset_results()
+		end)
+	end
+
 	if opts.breakpoint_file then
 		local cancel
 		local function save()
@@ -298,6 +317,7 @@ function M.snapshot()
 		-- 配置与 adapter 也是"可被 UI/AI 读的状态"，不是 core 的内部细节
 		configurations = c.configs:list(),
 		inputs = c.configs:input_list(),
+		watches = { list = c.watches:list(), count = c.watches:count() },
 		compounds = c.configs:compound_list(),
 		filetypes = c.configs.filetypes,
 		adapters = c.adapters.list(),
@@ -491,6 +511,82 @@ function M.launch(target, overrides)
 end
 
 --- 断点落盘：只存用户意图（描述符 persist 白名单），不存 adapter 反馈。
+--- watch 列表（表达式 + 最近一次求值结果）；UI/AI 共用这一份。
+function M.watches()
+	return M._ensure().watches:list()
+end
+
+function M.add_watch(expression, opts)
+	return M._ensure().watches:add(expression, opts)
+end
+
+function M.remove_watch(id)
+	return M._ensure().watches:remove(id)
+end
+
+--- 手动重新求值（面板里的 `r`）。需要会话停住才有意义。
+function M.refresh_watches(opts, cb)
+	local c = M._ensure()
+	local s = c.session
+	if not s or s:phase() ~= "stopped" then
+		c.watches:reset_results()
+		if cb then
+			cb(nil, {})
+		end
+		return
+	end
+	c.watches:refresh(s, opts, cb)
+end
+
+--- 落盘（只存表达式，不存结果）。
+function M.save_watches(path)
+	local c = M._ensure()
+	path = path or c.opts.watch_file
+	if not path then
+		return nil, Err.new("no_path", "no watch_file configured")
+	end
+	local Json = require("dap-core.json")
+	local encoded, eerr = Json.encode({ version = 1, watches = watch_mod.dump(c.watches:list()) })
+	if not encoded then
+		return nil, eerr
+	end
+	local f, oerr = io.open(path, "w")
+	if not f then
+		return nil, Err.new("persist_failed", "cannot write " .. tostring(path), { error = oerr })
+	end
+	f:write(encoded)
+	f:close()
+	return true
+end
+
+function M.load_watches(path)
+	local c = M._ensure()
+	path = path or c.opts.watch_file
+	if not path then
+		return 0, Err.new("no_path", "no watch_file configured")
+	end
+	local f = io.open(path, "r")
+	if not f then
+		return 0, Err.new("persist_failed", "cannot read " .. tostring(path))
+	end
+	local text = f:read("*a")
+	f:close()
+	local Json = require("dap-core.json")
+	local decoded, derr = Json.decode(text)
+	if not decoded then
+		return 0, derr
+	end
+	local count = 0
+	for _, item in ipairs(watch_mod.load(decoded and decoded.watches)) do
+		local w = c.watches:add(item.expression, { label = item.label, force = true })
+		if w then
+			w.enabled = item.enabled
+			count = count + 1
+		end
+	end
+	return count
+end
+
 --- setup{ breakpoint_file = path } 会在启动时自动读取、变更时自动写回。
 function M.save_breakpoints(path)
 	local c = M._ensure()

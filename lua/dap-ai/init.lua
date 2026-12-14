@@ -50,6 +50,7 @@ function M.sync_context(opts)
 			snap.breakpoints and snap.breakpoints.list,
 			{ max = opts.breakpoints or cfg.breakpoints }
 		),
+		Context.watches_text(snap.watches and snap.watches.list),
 	})
 end
 
@@ -109,6 +110,7 @@ function M.context(opts, cb)
 			parts,
 			Context.breakpoints_text(snap.breakpoints and snap.breakpoints.list, { max = o.breakpoints })
 		)
+		table.insert(parts, Context.watches_text(snap.watches and snap.watches.list) or "")
 		if o.output and o.output ~= "" then
 			table.insert(parts, "输出(尾):\n" .. o.output)
 		end

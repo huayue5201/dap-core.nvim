@@ -148,3 +148,24 @@ describe("dap-ai.context join", function()
 		assert_true(Context.hint():find("intent") ~= nil)
 	end)
 end)
+
+describe("ai.context 监视段", function()
+	it("没有监视时不占行数（返回 nil）", function()
+		assert_eq(nil, Context.watches_text({}))
+		assert_eq(nil, Context.watches_text(nil))
+	end)
+
+	it("已求值/错误/停用/未求值四种写法", function()
+		local text = Context.watches_text({
+			{ id = "w1", expression = "retries", result = { value = "3" } },
+			{ id = "w2", expression = "boom", error = "name 'boom' is not defined" },
+			{ id = "w3", expression = "flag", enabled = false },
+			{ id = "w4", expression = "later" },
+		})
+		assert(text:find("监视: 4 条", 1, true))
+		assert(text:find("retries = 3", 1, true))
+		assert(text:find("<错误: name 'boom' is not defined>", 1, true))
+		assert(text:find("flag (已停用)", 1, true))
+		assert(text:find("later = <未求值>", 1, true))
+	end)
+end)

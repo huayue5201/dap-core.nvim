@@ -236,3 +236,12 @@ UI 的 sign/buffer 操作一律走 `vim.schedule`。
 
 AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply()` 的意图集合。
 没有"让 AI 直接改状态"的后门，也不需要有。
+
+## 监视（watch）与键位
+
+- watch 列表归 core（`snapshot().watches`）：UI 只渲染 `name = value` / `✕ err` / `○ name` / `name —`，
+  不缓存结果、不在 resume 后自己留着旧值（core 在 `continued`/`exited` 就清）。
+- 面板 `监视` section 的键位：`a` 加、`e` 改、`x` 删、`<Space>` 启停、`r` 重求值、`c` 清空。
+  "改"是"删旧 + 加新"（core 没有 rename 意图，也不该有：改名字就是换一条表达式）。
+- 全局键位在 `dap-ui/keymaps.lua`，**只有调用 `require("dap-ui").keymaps()` 才注册**。
+  每个动作都是"读 snapshot → 发意图"，所以测试不需要模拟按键（直接调 `keymaps.actions.*`）。

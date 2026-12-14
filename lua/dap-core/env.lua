@@ -53,6 +53,13 @@ local function default_env()
 		cwd = function()
 			return vim and vim.fn and vim.fn.getcwd() or nil
 		end,
+		schedule = function(fn)
+			if _G.vim and vim.schedule then
+				vim.schedule(fn)
+			else
+				fn()
+			end
+		end,
 		filetype = function()
 			if vim and vim.bo then
 				return vim.bo.filetype

@@ -258,6 +258,7 @@ function Model:view_state(snap)
 		selected_thread = self.selected_thread,
 		selected_frame = self.selected_frame,
 		breakpoints = snap and snap.breakpoints and snap.breakpoints.list or {},
+		watches = snap and snap.watches and snap.watches.list or {},
 		console = self.console,
 		section = self.section,
 		phase = session and session.phase,

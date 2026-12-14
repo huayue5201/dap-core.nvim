@@ -105,6 +105,8 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
 | `register_breakpoint_kind(desc)` | 扩展点：新增一种断点类型只需注册描述符（可运行的例子见 `examples/assert-kind/`） |
 | `save_breakpoints(path?)` / `load_breakpoints(path?)` | 断点落盘（`setup{ breakpoint_file = path }` 则自动读、变更自动写） |
+| `watches()` / `add_watch(expr)` / `remove_watch(id)` / `refresh_watches()` | 监视表达式（core 持有：每次停住按当前帧求值，继续运行即清结果） |
+| `save_watches(path?)` / `load_watches(path?)` | 监视表达式落盘（只存表达式，不存结果） |
 
 意图：`breakpoint.add/add_at/toggle_at/remove/patch/set_enabled/toggle/clear/import`、
 `session.start/launch/stop/restart/request/focus`、`config.add/remove/set_input`。
@@ -218,9 +220,11 @@ end)
 | output 分类（`category`）/ progress 事件 | 可用 |
 | 断点落盘（描述符 `persist` 白名单） | 可用 |
 | 多会话并发（每会话断点状态 `bp.sessions`，聚合看 `bp.status`） | 可用 |
-| 测试 | 264 单测（`luajit tests/run.lua`）+ 13 个 debugpy 端到端脚本（`tests/integration_*.lua`） |
+| 测试 | 320 单测（`luajit tests/run.lua`）+ 19 个 debugpy 端到端脚本（`tests/integration_*.lua`） |
 | `dap-ui`：断点 sign + 停住行高亮 + 状态栏（第一刀） | 可用 |
-| `dap-ui`：面板（线程 / 栈 / 变量 / 断点 / 输出）、hover、inline values | 可用 |
+| `dap-ui`：面板（线程 / 栈 / 变量 / 断点 / 监视 / 输出）、hover、inline values | 可用 |
+| 监视表达式（core 持有 + 停住自动求值 + 落盘） | 可用 |
+| 标准键位（`dap-ui.keymaps`，显式启用） | 可用 |
 | `dap-ui`：断点编辑表单（条件 / 命中 / 日志点）、异常断点 picker | 可用 |
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
@@ -261,7 +265,7 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 面板：一个窗口、winbar 切 section（`栈` / `断点`），停止时自动开、不抢焦点。
 `栈` 里是线程 → 栈帧 → 作用域 → 变量，变量按需查询（展开才 `variables`，不预取整棵树）；
 `<CR>`/`o` 展开或选中、`<Tab>` 切 section、`r` 重新求值、`q` 关面板。
-面板 section：`栈` / `断点` / `输出`，`<Tab>`/`<S-Tab>` 或点 winbar 切换。
+面板 section：`栈` / `断点` / `监视` / `输出`，`<Tab>`/`<S-Tab>` 或点 winbar 切换。
 跳帧默认把光标挪到源码窗口但焦点留在面板（`jump_to_frame = false` 可关）。
 
 行内值：停住时取当前帧的 `Locals` 作用域，把变量贴到它在这个 buffer 里第一次出现的行
@@ -270,6 +274,22 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 输出：面板第三个 section（`输出`）收 `session.output` + adapter 的吞输出（stdout/stderr 按 category 染色）。
 `e` 或 `:DapCoreUI repl` 输入表达式（`context="repl"`，用当前选中帧求值），`c` 清空。
 程序化调用：`require("dap-ui").repl("a + b")`。
+
+标准键位（**显式调用才生效**）：
+
+```lua
+require("dap-ui").keymaps()                    -- <F5> 继续/启动、<F9> 断点、<F10>/<F11>/<S-F11> 单步、<F6> 暂停、<S-F5> 停止、<leader>du 面板
+require("dap-ui").keymaps({ defaults = false, mappings = { ["<F7>"] = "restart" } })
+require("dap-ui").keymaps({ prefix = "<leader>x", mappings = { ["<F5>"] = "continue_or_launch" } })
+```
+
+动作表是 `dap-ui.keymaps.actions`（`continue_or_launch` / `stop` / `restart` / `toggle_breakpoint` /
+`step_over` / `step_into` / `step_out` / `pause` / `toggle_panel` / `evaluate`），每个都是"读 snapshot
+→ 发一个意图"，没有自己维护的状态。
+
+监视表达式：`require("dap-ui").add_watch("len(items)")` 或面板 `监视` section 里 `a` 添加、`e` 改、
+`x` 删、`<Space>` 启停、`r` 重求值、`c` 清空。表达式由 **core** 持有（`snapshot().watches`），
+每次 `stopped` 按当前帧自动求值，`continued`/`exited` 清结果——UI 关掉也不会丢，AI 也能读。
 
 断点编辑：面板的 `断点` section 里 `e` 打开表单（条件 / 命中次数 / 日志点一次填完，值回填自现有断点，
 清空即删除该字段），`x` 删除、`<Space>` 或 `<CR>` 启停。表单有字段历史，输入框挂了 LSP 补全。

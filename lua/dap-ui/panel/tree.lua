@@ -120,6 +120,41 @@ function M.rows(st)
 
 	local section = st.section or "stack"
 
+	if section == "watch" then
+		local watches = st.watches or {}
+		if #watches == 0 then
+			push({
+				id = "watch:empty",
+				kind = "empty",
+				depth = 0,
+				text = "（没有监视表达式，按 a 添加）",
+				hl = "DapCoreMuted",
+			})
+		end
+		for _, w in ipairs(watches) do
+			local name = w.label or w.expression
+			local text, hl
+			if w.enabled == false then
+				text, hl = "○ " .. name, "DapCoreMuted"
+			elseif w.error then
+				text, hl = name .. " ✕ " .. tostring(w.error), "DapCoreError"
+			elseif w.result then
+				text = name .. " = " .. tostring(w.result.value)
+				hl = "DapCoreVariableValue"
+			else
+				text, hl = name .. " —", "DapCoreMuted"
+			end
+			push({
+				id = "watch:" .. tostring(w.id),
+				kind = "watch",
+				depth = 0,
+				text = text,
+				hl = hl,
+				watch = w,
+			})
+		end
+	end
+
 	if section == "console" then
 		for i, entry in ipairs(st.console or {}) do
 			push({

@@ -177,6 +177,36 @@ function M.breakpoints_text(list, opts)
 	return table.concat(lines, "\n")
 end
 
+--- 监视表达式：只列"能下判断"的信息（名字 + 最近值/错误）。
+function M.watches_text(list, opts)
+	opts = opts or {}
+	list = list or {}
+	if #list == 0 then
+		return nil -- 没有就不占行数
+	end
+	local max = opts.max or 10
+	local lines = { "监视: " .. #list .. " 条" }
+	for i = 1, math.min(#list, max) do
+		local w = list[i]
+		local name = w.label or w.expression
+		local text
+		if w.enabled == false then
+			text = name .. " (已停用)"
+		elseif w.error then
+			text = name .. " = <错误: " .. M.compact(w.error, 60) .. ">"
+		elseif w.result then
+			text = name .. " = " .. M.compact(tostring(w.result.value), 60)
+		else
+			text = name .. " = <未求值>"
+		end
+		table.insert(lines, "  " .. text)
+	end
+	if #list > max then
+		table.insert(lines, "  …还有 " .. (#list - max) .. " 条")
+	end
+	return table.concat(lines, "\n")
+end
+
 --- 拼装：空段丢掉，整体有总行数上限（防止模型上下文中一段输出爆掉）。
 function M.join(parts, opts)
 	opts = opts or {}

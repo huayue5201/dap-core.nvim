@@ -203,6 +203,21 @@ function M.toggle()
 end
 
 ---@param opts { core:table?, signs:{enabled:boolean?, load_buffers:boolean?}?, stopped:{enabled:boolean?, jump:boolean?}?, panel:{width:integer?, auto_open:boolean?, focus_on_stop:boolean?, jump_to_frame:boolean?}|false, statusline:boolean?, enable:boolean? }
+--- 标准键位（<F5>/<F9>/<F10>/... ），显式调用才生效。
+---@param opts table? { mappings = ..., defaults = boolean, prefix = string }
+function M.keymaps(opts)
+	return require("dap-ui.keymaps").apply(opts)
+end
+
+--- 监视表达式：加/删/看（core 持有列表，见 dap-core/watch.lua）。
+function M.add_watch(expression)
+	return require("dap-core").add_watch(expression)
+end
+
+function M.show_watch()
+	return require("dap-ui.panel").show_watch()
+end
+
 function M.setup(opts)
 	opts = opts or {}
 	if opts.core then
