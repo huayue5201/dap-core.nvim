@@ -135,11 +135,19 @@ function M.setup(opts)
 				sessions[s.id] = nil
 				bps.sync:detach(s)
 				if ctx.session == s and ctx.session:phase() == "detached" then
+					local switched = false
 					for _, other in pairs(sessions) do
 						if other:phase() ~= "detached" then
 							ctx.session = other
+							switched = true
 							break
 						end
+					end
+					-- 没有别的会话可接：换一个干净的。否则 ctx.session 会指着这个已经
+					-- 从 sessions 里摘掉的旧对象，snapshot 读到的 phase 全是陈旧的，
+					-- 下次 launch 复用它会绕过 sessions 登记（断点同步也收不到）。
+					if not switched then
+						ctx.session = new_session()
 					end
 				end
 			end
