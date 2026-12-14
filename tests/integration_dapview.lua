@@ -156,28 +156,20 @@ vim.api.nvim_feedkeys("R", "x", false)
 check(dv.section() == "repl", "按 R 切到 repl")
 local rbuf = vim.api.nvim_win_get_buf(dv.winid())
 check(vim.bo[rbuf].filetype == "dap-repl", "REPL section 复用 dap-repl buffer", vim.bo[rbuf].filetype)
-local function repl_prompt_marks()
-	local ns = vim.api.nvim_get_namespaces()["dap-ui-repl"]
-	if not ns then
-		return {}
-	end
-	return vim.api.nvim_buf_get_extmarks(rbuf, ns, 0, -1, { details = true })
-end
-local marks = repl_prompt_marks()
-local has_prompt = false
-for _, m in ipairs(marks) do
-	local vt = m[4] and m[4].virt_text
-	if vt and vt[1] and vt[1][1] == "dap> " then
-		has_prompt = true
-	end
-end
-check(has_prompt, "输入行显示 dap> 提示符（virt_text）")
-local before_bs = vim.api.nvim_buf_line_count(rbuf)
-vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<BS><BS>", true, false, true), "x", false)
-check(vim.api.nvim_buf_line_count(rbuf) == before_bs, "行首 <BS> 不会并掉上一行")
-check(vim.api.nvim_win_get_cursor(dv.winid())[1] == before_bs, "<BS> 后光标仍停在输入行")
-vim.api.nvim_feedkeys("i1 + 2", "x", false)
-vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
+local input_line = vim.api.nvim_buf_get_lines(rbuf, -2, -1, false)[1]
+check(input_line == "dap> ", "输入行有 dap> 提示符", input_line)
+check(
+	vim.api.nvim_win_get_cursor(dv.winid())[1] == vim.api.nvim_buf_line_count(rbuf),
+	"光标停在输入行",
+	vim.inspect(vim.api.nvim_win_get_cursor(dv.winid()))
+)
+-- 模拟用户连续输入：A = 行尾插入（光标落在提示符后），先狂按 <BS>（碰不到提示符），
+-- 再输入表达式并回车
+vim.api.nvim_feedkeys(
+	vim.api.nvim_replace_termcodes("A<BS><BS><BS><BS><BS><BS>1 + 2<CR>", true, false, true),
+	"x",
+	false
+)
 local repl_ok = vim.wait(5000, function()
 	local rl = vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)
 	return rl[1] == "dap> 1 + 2" and rl[2] == "3"
@@ -188,8 +180,8 @@ check(
 	table.concat(vim.api.nvim_buf_get_lines(rbuf, 0, -1, false), " | ")
 )
 check(
-	vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)[#vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)] == "",
-	"底部保留新的空输入行"
+	vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)[#vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)] == "dap> ",
+	"底部保留新的 dap> 空输入行"
 )
 vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-c>", true, false, true), "x", false)
 vim.api.nvim_feedkeys("C", "x", false)
