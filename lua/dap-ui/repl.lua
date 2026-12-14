@@ -1,20 +1,18 @@
 -- dap-ui/repl.lua
--- 终端风格 REPL 缓冲区：没有 `dap> ` 提示符，就是一个"边打边看"的滚动输出区。
+-- 持久 REPL 缓冲区：终端风格 + 不可删除的 `dap> ` 提示符。
 --
--- 交互（和终端一致）：
---   * 最后一行永远是输入行（光标停在那里，insert 模式）
---   * 回车提交当前行：这一行原样留在 buffer 里当作回显，结果追加在它下面，
---     底部重新出现一个空输入行；求值期间可以继续打下一行，结果按提交顺序回来
+-- 交互：
+--   * 最后一行永远是输入行；`dap> ` 用 inline virt_text 画在上面，
+--     不属于 buffer 文本，所以 <BS>/<C-w>/<C-u> 都删不掉它，
+--     在输入行行首按 <BS> 也不会把上一行并进来
+--   * 回车提交：当前输入行变成带回显的 `dap> 表达式` 历史行，结果追加在下面，
+--     底部重新出现空的输入行；求值按提交顺序排队，输出插在输入行之前
 --   * ↑/↓ 翻历史（替换输入行），Tab 补全，<C-l> 清屏，<C-c> 退出 insert
---   * 任何输出都插在"最后一行（输入行）"之前，所以正在打的内容不会被冲掉
---
--- 和 panel 的 console section 的区别：console 是"日志 + 一次性 prompt"，
--- 这里是一个可以一直开着的交互 buffer（带历史、带补全）。
-
 local M = {}
 
 local state = { buf = nil, win = nil, history = {}, hist_idx = nil, jobs = {}, running = false }
 
+local PROMPT = "dap> "
 local HL_NS = nil
 local function hl_ns()
 	if not HL_NS then
@@ -39,7 +37,20 @@ local function buf_valid()
 	return state.buf ~= nil and vim.api.nvim_buf_is_valid(state.buf)
 end
 
---- 光标是否停在输入行（最后一行）。
+--- 在最后一行画出不可删除的提示符。
+local function refresh_prompt()
+	if not buf_valid() then
+		return
+	end
+	local ns = hl_ns()
+	vim.api.nvim_buf_clear_namespace(state.buf, ns, 0, -1)
+	local line = vim.api.nvim_buf_line_count(state.buf) - 1
+	vim.api.nvim_buf_set_extmark(state.buf, ns, line, 0, {
+		virt_text = { { PROMPT, "Special" } },
+		virt_text_pos = "inline",
+	})
+end
+
 local function cursor_on_input()
 	if not (valid(state.win) and buf_valid()) then
 		return false
@@ -51,22 +62,22 @@ local function cursor_on_input()
 	return cur[1] == vim.api.nvim_buf_line_count(state.buf)
 end
 
---- 把若干行插到输入行之前（保持输入行是最后一行、内容不丢）。
+--- 把若干行插到输入行之前（保持输入行是最后一行）。
 local function insert_before_input(lines)
-	local buf = state.buf
-	if not (buf and vim.api.nvim_buf_is_valid(buf)) or type(lines) ~= "table" or #lines == 0 then
+	if not buf_valid() or type(lines) ~= "table" or #lines == 0 then
 		return
 	end
 	local was_input = cursor_on_input()
 	local cur = was_input and vim.api.nvim_win_get_cursor(state.win) or nil
-	local count = vim.api.nvim_buf_line_count(buf)
-	vim.api.nvim_buf_set_lines(buf, count - 1, count - 1, false, lines)
-	if was_input and valid(state.win) and vim.api.nvim_win_get_buf(state.win) == buf then
-		local newline = vim.api.nvim_buf_line_count(buf)
+	local count = vim.api.nvim_buf_line_count(state.buf)
+	vim.api.nvim_buf_set_lines(state.buf, count - 1, count - 1, false, lines)
+	if was_input and valid(state.win) and vim.api.nvim_win_get_buf(state.win) == state.buf then
+		local newline = vim.api.nvim_buf_line_count(state.buf)
 		local col = cur and cur[2] or 0
-		local input = vim.api.nvim_buf_get_lines(buf, newline - 1, newline, false)[1] or ""
+		local input = vim.api.nvim_buf_get_lines(state.buf, newline - 1, newline, false)[1] or ""
 		pcall(vim.api.nvim_win_set_cursor, state.win, { newline, math.min(col, #input) })
 	end
+	refresh_prompt()
 end
 
 local function current_input()
@@ -83,25 +94,26 @@ local function set_input(text)
 		return
 	end
 	local count = vim.api.nvim_buf_line_count(state.buf)
-	vim.api.nvim_buf_set_lines(state.buf, count - 1, count, false, { tostring(text or "") })
+	local text2 = tostring(text or "")
+	vim.api.nvim_buf_set_lines(state.buf, count - 1, count, false, { text2 })
+	refresh_prompt()
 	if valid(state.win) and vim.api.nvim_get_current_win() == state.win then
-		local text2 = tostring(text or "")
 		pcall(vim.api.nvim_win_set_cursor, state.win, { count, #text2 })
 	end
 end
 
---- 把当前输入行"提交"为历史行，并在底部新开一行空输入行。
-local function commit_line(text)
-	local buf = state.buf
-	if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+--- 把当前输入行变成 `dap> 表达式` 历史行，并在底部新开一行空输入行。
+local function commit_line(expr)
+	if not buf_valid() then
 		return
 	end
-	local count = vim.api.nvim_buf_line_count(buf)
-	vim.api.nvim_buf_set_lines(buf, count - 1, count, false, { text, "" })
-	local line = vim.api.nvim_buf_line_count(buf)
+	local count = vim.api.nvim_buf_line_count(state.buf)
+	vim.api.nvim_buf_set_lines(state.buf, count - 1, count, false, { PROMPT .. tostring(expr or ""), "" })
+	refresh_prompt()
 	if valid(state.win) then
+		local line = vim.api.nvim_buf_line_count(state.buf)
 		pcall(vim.api.nvim_win_set_cursor, state.win, { line, 0 })
-		if vim.api.nvim_get_current_win() == state.win and vim.api.nvim_win_get_buf(state.win) == buf then
+		if vim.api.nvim_get_current_win() == state.win and vim.api.nvim_win_get_buf(state.win) == state.buf then
 			pcall(vim.api.nvim_feedkeys, vim.api.nvim_replace_termcodes("<End>", true, false, true), "n", false)
 		end
 	end
@@ -115,9 +127,9 @@ local function append_error(text)
 	insert_before_input(lines)
 	local count = vim.api.nvim_buf_line_count(state.buf)
 	local first = count - #lines - 1
-	vim.api.nvim_buf_clear_namespace(state.buf, hl_ns(), 0, -1)
+	local ns = hl_ns()
 	for i = 1, #lines do
-		vim.api.nvim_buf_set_extmark(state.buf, hl_ns(), math.max(0, first + i - 1), 0, {
+		vim.api.nvim_buf_set_extmark(state.buf, ns, math.max(0, first + i - 1), 0, {
 			end_col = #lines[i],
 			hl_group = "DiagnosticError",
 		})
@@ -180,7 +192,7 @@ local function process_jobs()
 end
 
 --- 求值并追加结果。异步（evaluate 往返），错误也追加但不抛。
---- 传入的表达式会作为一行留在 buffer 中（终端回显），底部自动补新的空输入行。
+--- 当前输入行会被提交为 `dap> 表达式` 历史行（脚本直接调用时补一行回显）。
 function M.submit(expr)
 	expr = (expr or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if expr == "" then
@@ -193,13 +205,10 @@ function M.submit(expr)
 		end
 	end
 	state.hist_idx = nil
-	-- 如果调用方给的是当前输入行的内容，commit_line 会把它留在历史里；
-	-- 否则（脚本/命令直接调用）也补一行回显。
-	local input = current_input()
-	if buf_valid() and input == expr then
+	if buf_valid() and current_input() == expr then
 		commit_line(expr)
 	elseif buf_valid() then
-		insert_before_input({ expr })
+		insert_before_input({ PROMPT .. expr })
 	end
 	state.jobs[#state.jobs + 1] = { expr = expr }
 	process_jobs()
@@ -275,13 +284,14 @@ local function clear()
 		return
 	end
 	vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, { "" })
-	vim.api.nvim_buf_clear_namespace(state.buf, hl_ns(), 0, -1)
+	refresh_prompt()
 	if valid(state.win) and vim.api.nvim_get_current_win() == state.win then
 		pcall(vim.api.nvim_win_set_cursor, state.win, { 1, 0 })
 	end
 end
 
---- 老版本的 buffer 里每一行都带 `dap> ` 前缀：打开时统一清掉，避免残留旧提示符。
+--- 老 buffer 的最后一行可能还带着实实在在的 `dap> ` 文本（旧版本直接把提示符写进 buffer）：
+--- 打开时把输入行上的提示符剥掉，改用 virt_text 画。
 local function migrate_legacy(buf)
 	if not (buf and vim.api.nvim_buf_is_valid(buf)) then
 		return
@@ -290,15 +300,10 @@ local function migrate_legacy(buf)
 	if #lines == 0 then
 		return
 	end
-	local changed = false
-	for i, l in ipairs(lines) do
-		if l:sub(1, 5) == "dap> " then
-			lines[i] = l:sub(6)
-			changed = true
-		end
-	end
-	if changed then
-		vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+	local last = #lines
+	if lines[last]:sub(1, #PROMPT) == PROMPT then
+		lines[last] = lines[last]:sub(#PROMPT + 1)
+		vim.api.nvim_buf_set_lines(buf, last - 1, last, false, { lines[last] })
 	end
 end
 
@@ -306,6 +311,7 @@ function M.open(opts)
 	opts = opts or {}
 	if state.buf and vim.api.nvim_buf_is_valid(state.buf) and (opts.win or (state.win and valid(state.win))) then
 		local win = opts.win and vim.api.nvim_win_is_valid(opts.win) and opts.win or state.win
+		refresh_prompt()
 		if opts.win then
 			-- 由宿主窗口（如 dap-view 布局）接管显示：不新建窗口、不改 winbar/焦点
 			vim.api.nvim_win_set_buf(win, state.buf)
@@ -313,11 +319,8 @@ function M.open(opts)
 			if opts.insert ~= false then
 				vim.api.nvim_set_current_win(win)
 				local last = vim.api.nvim_buf_line_count(state.buf)
-				pcall(
-					vim.api.nvim_win_set_cursor,
-					win,
-					{ last, #(vim.api.nvim_buf_get_lines(state.buf, last - 1, last, false)[1] or "") }
-				)
+				local input = vim.api.nvim_buf_get_lines(state.buf, last - 1, last, false)[1] or ""
+				pcall(vim.api.nvim_win_set_cursor, win, { last, #input })
 				vim.cmd("startinsert!")
 			end
 			return win, state.buf
@@ -333,7 +336,7 @@ function M.open(opts)
 		vim.bo[buf].swapfile = false
 		vim.bo[buf].filetype = "dap-repl"
 		pcall(vim.api.nvim_buf_set_name, buf, "dap-repl://console")
-		-- 终端风格：缓冲区一直可编辑（输入行就是最后一行）
+		-- REPL 永远可编辑：最后一行就是输入行（不能 modifiable=false，否则 startinsert 报 E21）
 		vim.bo[buf].modifiable = true
 		vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
 	else
@@ -356,6 +359,7 @@ function M.open(opts)
 		vim.api.nvim_set_current_win(win)
 	end
 	state.buf, state.win = buf, win
+	refresh_prompt()
 	local function map(lhs, fn, mode)
 		vim.keymap.set(mode or "i", lhs, fn, { buffer = buf, silent = true, nowait = true })
 	end
@@ -376,6 +380,19 @@ function M.open(opts)
 	map("<C-c>", function()
 		vim.cmd("stopinsert")
 	end, "i")
+	-- 输入行行首的 <BS>/<C-h> 不能把上一行并进来，也不能删提示符
+	map("<BS>", function()
+		if cursor_on_input() and vim.api.nvim_win_get_cursor(state.win)[2] == 0 then
+			return
+		end
+		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<BS>", true, false, true), "n", false)
+	end, "i")
+	map("<C-h>", function()
+		if cursor_on_input() and vim.api.nvim_win_get_cursor(state.win)[2] == 0 then
+			return
+		end
+		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<BS>", true, false, true), "n", false)
+	end, "i")
 	if not opts.no_winbar then
 		vim.keymap.set("n", "q", function()
 			M.close()
@@ -385,7 +402,8 @@ function M.open(opts)
 		vim.api.nvim_set_current_win(anchor)
 		vim.api.nvim_set_current_win(win)
 		local last = vim.api.nvim_buf_line_count(buf)
-		pcall(vim.api.nvim_win_set_cursor, win, { last, 0 })
+		local input = vim.api.nvim_buf_get_lines(buf, last - 1, last, false)[1] or ""
+		pcall(vim.api.nvim_win_set_cursor, win, { last, #input })
 		vim.cmd("startinsert!")
 	end
 	return win, buf
