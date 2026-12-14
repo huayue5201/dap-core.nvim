@@ -32,7 +32,11 @@ local function fmt(line)
 		table.insert(parts, line.symbol)
 	end
 	if line.location and line.location.path then
-		table.insert(parts, line.location.path .. ":" .. tostring(line.location.line or "?"))
+		if line.location.line then
+			table.insert(parts, line.location.path .. ":" .. tostring(line.location.line))
+		else
+			table.insert(parts, line.location.path)
+		end
 	end
 	return table.concat(parts, "  ")
 end

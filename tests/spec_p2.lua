@@ -99,6 +99,13 @@ describe("P2 queries", function()
 		assert_eq(-4, a.instructionOffset)
 		assert_eq(8, a.instructionCount)
 		assert_eq(true, a.resolveSymbols)
+
+		-- 视图层用 offset/count 命名，也要映射成 DAP 要求的 instructionOffset/instructionCount
+		local s2 = mk()
+		s2:disassemble({ memory_reference = "0x2000", offset = 4, count = 16 }, function() end)
+		local b = s2.requests[1].args
+		assert_eq(4, b.instructionOffset)
+		assert_eq(16, b.instructionCount)
 	end)
 
 	it("read_memory returns decoded detail", function()
