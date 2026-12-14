@@ -67,13 +67,9 @@ local function lines()
 	return vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
 end
 
-vim.wait(3000, function()
-	for _, l in ipairs(lines()) do
-		if l:find("add", 1, true) then
-			return true
-		end
-	end
-	return false
+vim.wait(5000, function()
+	local text = table.concat(lines(), "\n")
+	return text:find("add", 1, true) ~= nil and text:find("Locals", 1, true) ~= nil
 end, 20)
 
 local text = table.concat(lines(), "\n")
