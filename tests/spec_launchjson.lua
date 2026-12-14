@@ -56,8 +56,9 @@ describe("dap-ext.launchjson.load / register", function()
 					end
 					table.insert(added, intent.config)
 					return { config = intent.config }
-				elseif intent.type == "config.set_input" then
-					inputs[intent.name] = intent.value
+				elseif intent.type == "config.add_input" then
+					local input = intent.input
+					inputs[input.id] = input.default
 					return true
 				end
 				return nil, { code = "unknown_intent" }

@@ -70,6 +70,10 @@ local function lookup(ctx, name)
 	elseif key == "input" then
 		local inputs = ctx.inputs or {}
 		local v = inputs[arg]
+		if type(v) == "table" and v.type then
+			-- 定义（launch.json 的 inputs 条目）不算值：取它的 value/default
+			v = v.value or v.default
+		end
 		if type(v) == "function" then
 			-- 允许惰性求值（UI 的输入框、AI 的追问都走这里）
 			local ok, res = pcall(v, arg)
@@ -153,7 +157,16 @@ Store.__index = Store
 ---@param opts { configurations:table[]?, inputs:table? }
 function M.store(opts)
 	opts = opts or {}
-	local self = setmetatable({ _list = {}, inputs = opts.inputs or {} }, Store)
+	local self = setmetatable({ _list = {}, inputs = {}, defs = {} }, Store)
+	-- inputs 里既可能是"定义"（{type=..., default=...} / launch.json 的条目），
+	-- 也可能是"已填的值"。定义进 defs（供 UI 追问），值进 inputs（供 ${input:}）。
+	for name, input in pairs(opts.inputs or {}) do
+		if type(input) == "table" and (input.type or input.id or input.default ~= nil) then
+			self:add_input(input.id or name, input)
+		else
+			self.inputs[name] = input
+		end
+	end
 	for _, c in ipairs(opts.configurations or {}) do
 		self:add(c)
 	end
@@ -215,6 +228,50 @@ function Store:list()
 	for i, c in ipairs(self._list) do
 		out[i] = { name = c.name, type = c.type, request = c.request or "launch" }
 	end
+	return out
+end
+
+--- 注册一个 input 定义（不改已填的值）。
+---@param name string
+---@param def { id:string?, type:string?, description:string?, default:any, options:any[]? }
+function Store:add_input(name, def)
+	if type(name) ~= "string" or name == "" or type(def) ~= "table" then
+		return nil, Err.new("invalid_input", "input needs an id")
+	end
+	local copy = util.copy(def)
+	copy.id = name
+	self.defs[name] = copy
+	if self.inputs[name] == nil and copy.default ~= nil then
+		self.inputs[name] = copy.default
+	end
+	return copy
+end
+
+function Store:set_input(name, value)
+	if type(name) ~= "string" or name == "" then
+		return nil, Err.new("invalid_input", "input name is required")
+	end
+	self.inputs[name] = value
+	return true
+end
+
+--- 所有 input 定义（带当前值 / 缺失标记），UI 用它决定问谁。
+function Store:input_list()
+	local out = {}
+	for name, def in pairs(self.defs) do
+		table.insert(out, {
+			id = name,
+			type = def.type,
+			description = def.description,
+			default = def.default,
+			options = def.options,
+			value = self.inputs[name],
+			missing = self.inputs[name] == nil,
+		})
+	end
+	table.sort(out, function(a, b)
+		return a.id < b.id
+	end)
 	return out
 end
 

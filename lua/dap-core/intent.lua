@@ -30,6 +30,7 @@ local REQUIRED = {
 	["config.add"] = { "config" },
 	["config.remove"] = { "name" },
 	["config.set_input"] = { "name" },
+	["config.add_input"] = { "input" },
 }
 
 -- 参数契约也公开：UI/AI 的工具描述从这一份派生，不另立真相源
@@ -323,9 +324,19 @@ function M.apply(ctx, intent)
 		end
 		ctx.bus:emit("config.removed", { name = intent.name })
 		return { name = intent.name }
+	elseif intent.type == "config.add_input" then
+		-- input 定义（launch.json 的 inputs 条目）：只登记，不改变已有值
+		local input = intent.input
+		local name = type(input) == "table" and (input.id or input.name) or nil
+		local def, err = ctx.configs:add_input(name, input)
+		if not def then
+			return nil, err
+		end
+		ctx.bus:emit("config.input_defined", { name = def.id })
+		return { input = def }
 	elseif intent.type == "config.set_input" then
 		-- ${input:name} 的答案：UI 弹完输入框、AI 问完用户，都从这里回填
-		ctx.configs.inputs[intent.name] = intent.value
+		ctx.configs:set_input(intent.name, intent.value)
 		ctx.bus:emit("config.input", { name = intent.name, value = intent.value })
 		return { name = intent.name }
 	elseif intent.type == "session.request" then

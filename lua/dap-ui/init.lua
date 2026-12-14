@@ -21,6 +21,7 @@ M.stopped = stopped
 M.inline = inline
 M.hover_ = hover
 M.prompt = require("dap-ui.prompt")
+M.launch_ = require("dap-ui.launch")
 
 local cfg = {
 	core = nil,
@@ -272,6 +273,21 @@ function M.edit_breakpoint(bp)
 	return false
 end
 
+--- 启动配置（选配置 → 启动；缺 ${input:} 会问一次）。
+function M.launch(target)
+	return require("dap-ui.launch").run(target)
+end
+
+--- 选配置 → 编辑字段（保存后可选择立即启动）。
+function M.edit_config(config, opts)
+	return require("dap-ui.launch").edit(config, opts)
+end
+
+--- 选配置 → 启动 / 选配置 → 编辑。
+function M.pick_config(opts)
+	return require("dap-ui.launch").pick_and_run(opts)
+end
+
 --- 注册命令，方便手动开关（不在 setup 里自动建，避免和用户命令撞名）。
 function M.commands()
 	vim.api.nvim_create_user_command("DapCoreUI", function(args)
@@ -302,6 +318,15 @@ function M.commands()
 			M.exceptions()
 		elseif sub == "edit" then
 			M.edit_breakpoint()
+		elseif sub == "launch" then
+			local name = args.fargs[2]
+			if name then
+				M.launch(name)
+			else
+				M.pick_config()
+			end
+		elseif sub == "config" then
+			require("dap-ui.launch").pick_and_edit({ run = false })
 		elseif sub == "repl" then
 			if panel then
 				panel.prompt_repl()
@@ -324,6 +349,8 @@ function M.commands()
 				"repl",
 				"exceptions",
 				"edit",
+				"launch",
+				"config",
 			}
 		end,
 		desc = "dap-ui: toggle/refresh/open the debug panel",

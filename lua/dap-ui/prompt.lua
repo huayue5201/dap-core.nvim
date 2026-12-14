@@ -42,8 +42,15 @@ function M.last_history(key)
 end
 
 --- 纯函数：字段 → 行布局。
----@param fields table[] { key, label, kind: "text"|"bool"|"multi", default, options }
+---@param fields table[] { key, label, kind: "text"|"bool"|"multi"|"option"|"list", default, options }
+--- "option"/"list" 都按单行文本处理（值就是那一行；列表用逗号分隔），
+--- 这样 launch 表单可以直接用 adapter schema 的字段种类，不用为它们各写一套行类型。
 ---@return table[] rows { line, label, kind, field, value }
+--- 单行文本类（含 option/list）
+function M.is_text_kind(kind)
+	return kind == "text" or kind == "option" or kind == "list" or kind == nil
+end
+
 function M.layout(fields)
 	local rows = {}
 	local line = 1
@@ -63,7 +70,7 @@ function M.layout(fields)
 		else
 			rows[#rows + 1] = {
 				line = line,
-				label = (f.label or f.key) .. (f.kind == "text" and ": " or " "),
+				label = (f.label or f.key) .. (M.is_text_kind(f.kind) and ": " or " "),
 				kind = f.kind,
 				field = i,
 			}
@@ -176,7 +183,7 @@ function M.submit()
 	local lines = vim.api.nvim_buf_get_lines(s.buf, 0, -1, false)
 	local values = M.collect(s.fields, lines)
 	for _, f in ipairs(s.fields) do
-		if f.kind == "text" then
+		if M.is_text_kind(f.kind) then
 			M.push_history(f.key, values[f.key])
 		end
 	end

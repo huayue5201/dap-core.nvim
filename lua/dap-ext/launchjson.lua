@@ -98,14 +98,14 @@ function M.register(core, data)
 		end
 	end
 
+	-- inputs 是"定义"，登记即可（有 default 的 core 会顺带填上值）；
+	-- 没 default 的留给 UI/AI 追问，${input:...} 在解析时才会报 unresolved_input。
 	for _, input in ipairs(data.inputs or {}) do
-		if input.default ~= nil then
-			local _, err = core.apply({ type = "config.set_input", name = input.id, value = input.default })
-			if err then
-				table.insert(report.failed, { name = input.id, err = err })
-			else
-				report.inputs = report.inputs + 1
-			end
+		local _, err = core.apply({ type = "config.add_input", input = input })
+		if err then
+			table.insert(report.failed, { name = input.id, err = err })
+		else
+			report.inputs = report.inputs + 1
 		end
 	end
 

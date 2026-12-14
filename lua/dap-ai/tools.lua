@@ -102,6 +102,12 @@ local META = {
 		desc = "删除一条 configuration。",
 		params = { name = { type = "string", desc = "配置名" } },
 	},
+	["config.add_input"] = {
+		desc = '登记一个 ${input:ID} 定义（launch.json 的 inputs 条目），例如 {id="x", type="promptString", default="a"}。',
+		params = {
+			input = { type = "table", desc = "input 定义，至少含 id" },
+		},
+	},
 	["config.set_input"] = {
 		desc = "给 ${input:NAME} 赋值。",
 		params = { name = { type = "string", desc = "input 名" }, value = { desc = "值" } },

@@ -296,6 +296,7 @@ function M.snapshot()
 		end)(),
 		-- 配置与 adapter 也是"可被 UI/AI 读的状态"，不是 core 的内部细节
 		configurations = c.configs:list(),
+		inputs = c.configs:input_list(),
 		adapters = c.adapters.list(),
 		kinds = (function()
 			local out = {}
@@ -518,8 +519,24 @@ end
 
 --- adapter 发布的字段契约（configurationAttributes），没有就返回 nil。
 --- UI 表单 / AI 工具从这里取字段，不手写第二份定义。
+--- 所有 ${input:...} 定义（带当前值与 missing 标记）。
+function M.inputs()
+	local c = M._ensure()
+	return c.configs:input_list()
+end
+
 function M.schema_for(type_name, request)
 	return require("dap-core.schema").get(type_name, request)
+end
+
+--- 配置表单字段：adapter 有 configurationAttributes 就用它（UI/AI 唯一的字段来源），
+--- 没有就返回 nil（调用方自己决定怎么退化）。
+function M.config_fields(type_name, request, config)
+	local attrs = require("dap-core.schema").get(type_name, request)
+	if not attrs then
+		return nil
+	end
+	return require("dap-core.schema").fields(attrs, config)
 end
 
 --- 线日志：配置 + 读取（UI 可以用它渲染 :DapShowLog）

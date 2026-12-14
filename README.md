@@ -225,6 +225,8 @@ end)
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
 | `dap-ext`：launch.json（jsonc）读取 + compounds | 可用 |
+| `dap-core.schema`：adapter 字段契约（校验/默认值/表单字段） | 可用 |
+| launch 表单 + 缺值 `${input:}` 追问 | 可用 |
 | adapter 字段契约（`configurationAttributes`）校验 + 表单字段 | 可用 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
 | `gotoTargets` 的实际跳转动作 | 属 UI，core 只给数据 |
@@ -247,7 +249,7 @@ require("dap-ui").setup({
 })
 vim.opt.statusline:append("%{v:lua.require'dap-ui'.status()}")
 
-require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel|hover|repl|edit|exceptions
+require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel|hover|repl|edit|exceptions|launch|config
 ```
 
 符号：`●` verified、`◐` pending、`✕` rejected、`!` error、`⊘` unsupported、`○` disabled；
@@ -302,8 +304,31 @@ core.launch("bad")  -- → invalid_config，detail.problems = { { key="program",
 ```
 
 `Schema.fields(attrs, config)` 给出表单字段（`kind = "text" | "bool" | "option" | "list"`，
-带默认值/必填/枚举），`:DapCoreUI edit` 这类表单和 `dap-ai` 的工具参数都能从这一份派生。
+带默认值/必填/枚举），UI 表单和 `dap-ai` 的工具参数都能从这一份派生；
+`core.config_fields(type, request, config)` 是给 UI 用的稳定入口（不必 require 内部模块）。
 `Schema.from_fields(fields, values)` 反向还原（数组按逗号分隔）。
+
+### 启动表单与 `${input:}`
+
+```lua
+require("dap-ui").pick_config()          -- 选配置 → 启动（:DapCoreUI launch）
+require("dap-ui").launch("py 调试")       -- 按名字启动（:DapCoreUI launch py 调试）
+require("dap-ui").edit_config(config)    -- 字段表单（:DapCoreUI config）：来自 adapter schema，
+                                         -- 没 schema 的 adapter 退化成"配置里已有的标量字段"
+```
+
+字段值直接是 buffer 行（和断点表单同一个浮窗）：数组用逗号分隔、布尔用勾选、空串=不传这个键、
+`object` 字段（`env` 之类）不上表单——原配置里的那份原样保留。
+
+`${input:...}` 缺值时不静默失败：`launch` 报 `unresolved_input`（`detail.input` 指明是哪个 id），
+`dap-ui` 自动弹一次表单问出值 → `config.set_input` → 重试（最多两轮，防无限追问）。
+
+```lua
+core.inputs()  -- [{ id="target", description="脚本路径", missing=true }, ...]
+```
+
+`launch.json` 的 `inputs` 条目经 `config.add_input` 登记（有 `default` 的顺带填值），
+所以"定义了但没填"在 `snapshot().inputs` 里一眼可见。
 
 ### dap-ai
 
