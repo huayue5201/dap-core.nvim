@@ -169,6 +169,24 @@ launch.json：`require("dap-ext.launchjson")` 支持注释与尾逗号、compoun
  vim:tw=78:ts=8:noet:ft=help:norl:
 
 ==============================================================================
+13. 默认启动体验与视图                                        *dap-core-defaults*
+
+dap-ui.setup() 默认（可关）：
+  * 向上找 .vscode/launch.json 并注册配置（load_launch_json / :DapCoreUI discover）
+  * 按 filetype 生成语言默认配置并绑定（dap-ui.defaults.ensure_config）
+    支持 python / go / rust / c / cpp / cs / javascript / typescript
+    （对应 adapter 没注册时不生成）
+
+新增能力：
+  bp.hit_count                  stopped 事件 hitBreakpointIds 累计命中次数（断点行 ×N）
+  dap-ui.drift                  插/删行后把断点行号平移并 patch 回 store
+  ui.step_into_target()         stepInTargets 选择器（<leader>di）
+  ui.views.disasm / memory      反汇编 / 内存 section（:DapCoreUI disasm | memory）
+  dap-ext.recipes               python/pytest/go/rust 配置生成 + docker 包装
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
+
+==============================================================================
 12. 扩展点与基础设施                                        *dap-core-extend*
 
 dap-ui.register_section({name, title, group, rows, on_select, keys})

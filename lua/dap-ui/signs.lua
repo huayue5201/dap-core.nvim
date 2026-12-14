@@ -16,6 +16,7 @@ local M = {}
 local NS_NAME = "dap-ui-signs"
 local ns = nil
 local tracked = {}
+local placed = {} -- bufnr -> { { mark = extmark_id, line, ids } }
 local opts = {}
 
 local function namespace()
@@ -62,6 +63,24 @@ function M.clear()
 		end
 	end
 	tracked = {}
+	placed = {}
+end
+
+--- 刚贴上去的 sign 行（行号漂移对账用；mark 是 extmark id，行编辑时 nvim 会带着它移动）。
+function M.placed(bufnr)
+	return placed[bufnr]
+end
+
+--- 当前 extmark 的行（0-based）。
+function M.position(bufnr, mark)
+	if not ns or not bufnr or not mark then
+		return nil
+	end
+	local ok, pos = pcall(vim.api.nvim_buf_get_extmark_by_id, bufnr, ns, mark, {})
+	if not ok or not pos or #pos == 0 then
+		return nil
+	end
+	return pos
 end
 
 --- 用 core 的断点列表重绘。
@@ -75,7 +94,7 @@ function M.apply(list)
 		local bufnr = buf_for(row.path)
 		if bufnr then
 			local label = render.count_label(row)
-			local ok = pcall(vim.api.nvim_buf_set_extmark, bufnr, namespace(), row.line - 1, 0, {
+			local ok, mark = pcall(vim.api.nvim_buf_set_extmark, bufnr, namespace(), row.line - 1, 0, {
 				sign_text = row.text,
 				sign_hl_group = row.hl,
 				priority = row.priority,
@@ -84,7 +103,13 @@ function M.apply(list)
 			})
 			if ok then
 				tracked[bufnr] = true
+				placed[bufnr] = placed[bufnr] or {}
+				table.insert(placed[bufnr], { mark = mark, line = row.line, ids = row.ids })
 				hl[row.hl] = true
+				local ok_drift, drift = pcall(require, "dap-ui.drift")
+				if ok_drift then
+					drift.touch(bufnr)
+				end
 			end
 		end
 	end

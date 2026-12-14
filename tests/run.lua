@@ -131,6 +131,7 @@ for _, spec in ipairs({
 	"spec_schema",
 	"spec_launchjson",
 	"spec_infra",
+	"spec_new",
 }) do
 	print("# " .. spec)
 	dofile(here .. "/" .. spec .. ".lua")

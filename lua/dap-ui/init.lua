@@ -22,6 +22,8 @@ M.inline = inline
 M.hover_ = hover
 M.prompt = require("dap-ui.prompt")
 M.launch_ = require("dap-ui.launch")
+M.defaults = require("dap-ui.defaults")
+M.views = { disasm = require("dap-ui.views.disasm"), memory = require("dap-ui.views.memory") }
 
 local cfg = {
 	core = nil,
@@ -371,6 +373,20 @@ function M.setup(opts)
 		panel = require("dap-ui.panel").setup(popts, cfg.core or core)
 	end
 
+	-- 默认启动体验：读 launch.json + 按 filetype 生成语言配置（可关：defaults = false）
+	if opts.defaults ~= false and not (type(opts.defaults) == "table" and opts.defaults.enabled == false) then
+		require("dap-ui.defaults").setup(type(opts.defaults) == "table" and opts.defaults or {})
+	end
+	-- 反汇编 / 内存 section（默认注册，可用 views = false 关掉）
+	if opts.views ~= false then
+		local vo = type(opts.views) == "table" and opts.views or {}
+		if vo.disasm ~= false then
+			require("dap-ui.views.disasm").setup({ register = true, count = vo.count })
+		end
+		if vo.memory ~= false then
+			require("dap-ui.views.memory").setup({ register = true, count = vo.bytes })
+		end
+	end
 	if opts.enable ~= false then
 		M.enable()
 	end
@@ -404,6 +420,25 @@ function M.edit_breakpoint(bp)
 		return panel.edit_breakpoint(bp)
 	end
 	return false
+end
+
+--- 步进到指定目标（stepInTargets → 选择 → stepIn targetId）。
+function M.step_into_target(opts)
+	return require("dap-ui.step_target").pick(opts)
+end
+
+--- 读项目里的 launch.json（.vscode/launch.json，向上找）；返回注册报告。
+function M.load_launch_json(path)
+	return M.defaults.load_launch_json(path)
+end
+
+--- 反汇编 / 内存视图的刷新入口。
+function M.disassemble_refresh(opts)
+	return M.views.disasm.refresh(opts)
+end
+
+function M.memory_refresh(opts)
+	return M.views.memory.refresh(opts)
 end
 
 --- 启动配置（选配置 → 启动；缺 ${input:} 会问一次）。
@@ -459,6 +494,19 @@ function M.commands()
 			end
 		elseif sub == "hover" then
 			M.hover()
+		elseif sub == "step-target" then
+			M.step_into_target()
+		elseif sub == "disasm" then
+			M.views.disasm.refresh()
+		elseif sub == "memory" then
+			local addr = args.fargs[2]
+			M.views.memory.refresh(addr and { address = addr } or nil)
+		elseif sub == "discover" then
+			local report, err = M.load_launch_json()
+			vim.notify(
+				err and ("dap-ui: " .. tostring(err.message))
+					or ("dap-ui: 已注册 " .. tostring(report and report.added or 0) .. " 条配置")
+			)
 		elseif sub == "exceptions" then
 			M.exceptions()
 		elseif sub == "edit" then

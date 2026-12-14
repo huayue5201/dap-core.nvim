@@ -612,9 +612,13 @@ function Session:continue(thread_id, cb)
 	return self:request("continue", { threadId = thread_id }, cb)
 end
 
-function Session:step(kind, thread_id, cb)
+function Session:step(kind, thread_id, cb, opts)
 	self.state:to("running")
-	return self:request(kind, { threadId = thread_id }, cb)
+	local args = { threadId = thread_id }
+	if type(opts) == "table" and opts.target_id ~= nil then
+		args.targetId = opts.target_id
+	end
+	return self:request(kind, args, cb)
 end
 
 --- 数据断点：问 adapter "这个变量能不能设数据断点"（supportsDataBreakpoints）。

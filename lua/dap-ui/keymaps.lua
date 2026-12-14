@@ -60,6 +60,9 @@ M.actions = {
 		local _, err = core().apply({ type = "session.step", kind = "stepOut" })
 		return notify_err(err)
 	end,
+	step_into_target = function()
+		return require("dap-ui").step_into_target()
+	end,
 	pause = function()
 		local _, err = core().apply({ type = "session.pause" })
 		return notify_err(err)
@@ -188,6 +191,7 @@ M.defaults = {
 	["<leader>dL"] = { action = "launch_last", desc = "dap: 启动上次的配置" },
 	["<leader>dl"] = { action = "toggle_log", desc = "dap: 线日志窗口" },
 	["<leader>dr"] = { action = "toggle_repl_buffer", desc = "dap: REPL 缓冲区" },
+	["<leader>di"] = { action = "step_into_target", desc = "dap: 步进到指定目标" },
 	["]B"] = { action = "next_breakpoint", desc = "dap: 下一个断点" },
 	["[B"] = { action = "prev_breakpoint", desc = "dap: 上一个断点" },
 }

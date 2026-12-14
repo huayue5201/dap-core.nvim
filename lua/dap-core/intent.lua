@@ -346,11 +346,11 @@ function M.apply(ctx, intent)
 					kind = intent.kind,
 				})
 		end
-		local ok, err = target:step(intent.kind, tid)
+		local ok, err = target:step(intent.kind, tid, nil, { target_id = intent.target_id })
 		if ok == nil and err then
 			return nil, err
 		end
-		return { session_id = target.id, thread_id = tid, kind = intent.kind }
+		return { session_id = target.id, thread_id = tid, kind = intent.kind, target_id = intent.target_id }
 	elseif intent.type == "breakpoint.data_info" then
 		local target, perr = pick_session(ctx, intent.session_id)
 		if not target then

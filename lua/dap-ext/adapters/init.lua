@@ -17,6 +17,7 @@ M.defs = {
 	codelldb = require("dap-ext.adapters.codelldb"),
 	netcoredbg = require("dap-ext.adapters.netcoredbg"),
 	jdtls = require("dap-ext.adapters.jdtls"),
+	js = require("dap-ext.adapters.js"),
 }
 
 --- 注册全部内建描述符。重复调用是安全的（register 是覆盖语义）。

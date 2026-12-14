@@ -217,6 +217,14 @@ function M.setup(opts)
 		end)
 	end
 
+	-- 命中次数：stopped 事件里的 hitBreakpointIds 记回 store（UI 断点行显示 ×N）
+	bus:on("session.stopped", function(p)
+		local bps = ctx.breakpoints
+		if bps and type(p.hit_breakpoint_ids) == "table" and #p.hit_breakpoint_ids > 0 then
+			bps.store:hit(p.hit_breakpoint_ids, { session_id = p.session_id })
+		end
+	end)
+
 	-- 一次性断点（运行到光标）：DAP 没有临时断点，所以命中/任意停住后由 core 回收，
 	-- 否则用户会在列表里看到一个自己没设过的断点，而且下次运行还会停。
 	bus:on("session.stopped", function()

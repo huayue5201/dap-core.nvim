@@ -206,9 +206,17 @@ ui.setup({ panel = { auto_open = true } })
 ui.keymaps()  -- <F5> <F9> <F10> <F11> <F10>/<S-F11> <S-F5> <leader>du / dR / dg / dL / dl / dr / ]B / [B
 ```
 
-之后：`<F9>` 下断点 → `<F5>` 启动（第一次会弹配置选择）→ 停住后自动开面板。
+零配置情形（推荐）：`dap-ui.setup()` 默认会
+
+1. 向上找项目的 `.vscode/launch.json`（支持注释与尾逗号）并注册其中配置；
+2. 打开文件时按 filetype 生成一条语言默认配置（`python`→debugpy、`go`→delve、
+   `rust`/`c`/`cpp`→lldb、`cs`→netcoredbg、`javascript`/`typescript`→js；对应 adapter
+   没注册就不生成，不造假配置），并做 `config.set_filetype` 绑定。
+
+之后：`<F9>` 下断点 → `<F5>`：有 filetype 默认配置直接启动，否则选配置（或 `:DapCoreUI launch <名字>`）。
 再启动一次直接 `<F5>`：**记住本项目上次用哪个配置**（`dap-ext.projects`，存在
 `stdpath("state")/dap-core/projects.json`），`<leader>dL` 显式重跑上次那个。
+不想要这两条自动行为：`ui.setup({ defaults = false })`。
 
 `<leader>dg` 是"运行到光标行"：走 DAP 的 `goto`（先 `gotoTargets` 再 `goto`）加一个一次性断点兜底。
 
@@ -259,7 +267,7 @@ end)
 | output 分类（`category`）/ progress 事件 | 可用 |
 | 断点落盘（描述符 `persist` 白名单） | 可用 |
 | 多会话并发（每会话断点状态 `bp.sessions`，聚合看 `bp.status`） | 可用 |
-| 测试 | 368 单测（`luajit tests/run.lua`）+ 24 个端到端脚本（`scripts/test.sh` 一次跑完，`scripts/test.sh python` 只跑相关的） |
+| 测试 | 403 单测（`luajit tests/run.lua`）+ 31 个端到端脚本（`scripts/test.sh` 一次跑完，`scripts/test.sh python` 只跑相关的） |
 | `dap-ui`：断点 sign + 停住行高亮 + 状态栏（第一刀） | 可用 |
 | `dap-ui`：面板（线程 / 栈 / 变量 / 断点 / 监视 / 输出）、hover、inline values | 可用 |
 | 监视表达式（core 持有 + 停住自动求值 + 落盘） | 可用 |
@@ -291,7 +299,14 @@ end)
 | `config.schema`：字段契约作为数据暴露给 AI | 可用 |
 | adapter 字段契约（`configurationAttributes`）校验 + 表单字段 | 可用 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
-| `gotoTargets` 的实际跳转动作 | 属 UI，core 只给数据 |
+| `gotoTargets` 的实际跳转动作 | 可用（`<leader>dg` + `session.goto` 意图） |
+| 默认启动体验（launch.json 自动发现 + filetype 语言默认配置 + `dap-ui.defaults`） | 可用 |
+| 命中次数（`hitBreakpointIds` → `bp.hit_count`，断点行显示 `×N`） | 可用 |
+| 断点行号漂移对账（buffer 插/删行 → `dap-ui.drift` 平移后 patch 回 store） | 可用 |
+| step-in-target 选择器（`ui.step_into_target()` / `<leader>di` / `:DapCoreUI step-target`） | 可用 |
+| 反汇编 / 内存 section（`ui.views.disasm` / `ui.views.memory`，默认注册；`views = false` 可关） | 可用 |
+| 语言配置生成 + docker 包装（`dap-ext.recipes`：python/go/pytest/rust/docker） | 可用 |
+| 内置描述符探测：js（`dapDebugServer.js`）、netcoredbg、jdtls jar | 可用（探不到时报可读错误） |
 
 阶段二：`dap-ui` 与 core 同仓、独立命名空间（`lua/dap-ui/`），只读 `snapshot()`、只 `apply()`；
 `tests/spec_ui_boundary.lua` 守着这条边界（UI 只能 require `dap-core` / `dap-core.env` / `dap-core.util`），
@@ -432,6 +447,26 @@ core.launch("bad")  -- → invalid_config，detail.problems = { { key="program",
 带默认值/必填/枚举），UI 表单和 `dap-ai` 的工具参数都能从这一份派生；
 `core.config_fields(type, request, config)` 是给 UI 用的稳定入口（不必 require 内部模块）。
 `Schema.from_fields(fields, values)` 反向还原（数组按逗号分隔）。
+
+### 默认启动体验、反汇编/内存视图与语言配方
+
+```lua
+ui.setup({
+	defaults = { discover = true, filetypes = true }, -- 默认值；false 关掉整套
+	views = { disasm = true, memory = true },         -- 默认值；false 关掉
+})
+
+ui.load_launch_json()                         -- 手动重新发现 launch.json（:DapCoreUI discover）
+ui.step_into_target()                         -- stepInTargets 选择器
+ui.views.disasm.refresh()                     -- 反汇编当前帧（面板「反汇编」section，r 刷新）
+ui.views.memory.refresh({ address = "0x1000" }) -- 读内存（面板「内存」section，a 改地址 / w 写 hex）
+
+local recipes = require("dap-ext.recipes")
+core.apply({ type = "config.add", config = recipes.python({ module = "myapp" }) })
+core.apply({ type = "config.add", config = recipes.go({ mode = "exec", program = "./bin/app" }) })
+-- docker：把任意 adapter 描述符包进 `docker exec -i <container>`
+core.register_adapter(recipes.docker(require("dap-ext.adapters").defs.debugpy, "dev"))
+```
 
 ### 启动表单与 `${input:}`
 

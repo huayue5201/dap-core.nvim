@@ -143,9 +143,19 @@ function M.resolve(type_name, config, ctx)
 		}
 	end
 	if type(transport) == "function" then
-		local ok, res = pcall(transport, config, ctx)
+		local ok, res, why = pcall(transport, config, ctx)
 		if not ok then
 			return nil, Err.new("adapter_transport_failed", tostring(res), { type = def.type })
+		end
+		if res == nil then
+			return nil,
+				Err.new(
+					"adapter_transport_missing",
+					type(why) == "string" and why or "adapter has no usable transport",
+					{
+						type = def.type,
+					}
+				)
 		end
 		transport = res
 	end

@@ -359,6 +359,9 @@ function M.rows(st)
 				if p.log_message and p.log_message ~= "" then
 					table.insert(flags, "log")
 				end
+				if (bp.hit_count or 0) > 0 then
+					table.insert(flags, "×" .. tostring(bp.hit_count))
+				end
 				return where .. (#flags > 0 and ("  [" .. table.concat(flags, ", ") .. "]") or "")
 			end)
 			return ok and text or tostring(bp.kind)

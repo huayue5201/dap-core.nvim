@@ -46,7 +46,7 @@ describe("dap-ui 键位", function()
 		for _ in pairs(out) do
 			n = n + 1
 		end
-		assert_eq(16, n)
+		assert_eq(17, n)
 		local by_lhs = {}
 		for _, r in ipairs(registered) do
 			by_lhs[r.lhs] = r

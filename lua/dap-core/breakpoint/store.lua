@@ -80,6 +80,8 @@ function Store:add(kind, payload, opts)
 		payload = util.copy(payload),
 		status = opts.status or "pending",
 		verified = false,
+		-- adapter 在 stopped 事件里报的 hitBreakpointIds 累计命中次数
+		hit_count = 0,
 		enabled = opts.enabled ~= false,
 		-- 一次性断点（运行到光标）：命中或下一次停住后由 core 自己删掉，不落盘
 		temporary = opts.temporary or nil,
@@ -99,6 +101,38 @@ function Store:add(kind, payload, opts)
 	self._by_id[bp.id] = bp
 	self:_bump(kind, "breakpoint.added", bp)
 	return bp
+end
+
+--- adapter 在 stopped 事件里告知"命中了这些断点 id"（DAP hitBreakpointIds）。
+--- 只累计计数，不改 status/enabled；没有认领到的 id 静默忽略（可能是 adapter 自己造的）。
+---@param adapter_ids any[]
+---@param opts table? { session_id:string? }
+function Store:hit(adapter_ids, opts)
+	opts = opts or {}
+	if type(adapter_ids) ~= "table" then
+		return {}
+	end
+	local hit = {}
+	for _, id in ipairs(adapter_ids) do
+		local found
+		for _, list in pairs(self._by_kind) do
+			for _, bp in ipairs(list) do
+				if bp.adapter_id == id then
+					found = bp
+					break
+				end
+			end
+			if found then
+				break
+			end
+		end
+		if found then
+			found.hit_count = (found.hit_count or 0) + 1
+			table.insert(hit, found)
+			self:_bump(found.kind, "breakpoint.hit", found)
+		end
+	end
+	return hit
 end
 
 function Store:_same(bp, payload)

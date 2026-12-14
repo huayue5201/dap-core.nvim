@@ -304,9 +304,22 @@ end
 
 --- 无参启动：优先"文件类型绑定的配置"，没有就让用户选。
 function M.launch_default()
-	local config = require("dap-core").default_configuration()
+	local core = require("dap-core")
+	local config = core.default_configuration()
+	if not config then
+		-- filetype 还没绑过：按语言模板现生成一条（没装对应 adapter 时返回 nil）
+		local ok, defaults = pcall(require, "dap-ui.defaults")
+		if ok then
+			defaults.ensure_config()
+			config = core.default_configuration()
+		end
+	end
 	if config then
 		return M.run(config.name)
+	end
+	local remembered = M.last_config_name()
+	if remembered then
+		return M.run(remembered)
 	end
 	return M.pick_and_run()
 end
