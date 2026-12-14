@@ -688,7 +688,9 @@ function Session:_on_event(event, body)
 		-- 调试目标已经结束：有些 adapter（如 lldb-dap）发完 terminated 就一直挂着等
 		-- disconnect，不主动收尾的话会话会卡在 terminated 状态，snapshot 里越积越多。
 		if not body.restart then
-			self:_shutdown("terminated")
+			-- 正在 restart 的话，这次关闭属于"同一会话换 adapter 进程"，
+			-- 不能标成 terminated：登记表和断点投递都要保留（restart 的 boot 会复用）
+			self:_shutdown(self._restarting and "restart" or "terminated")
 		end
 	elseif event == "breakpoint" then
 		-- adapter 报的可能是远端路径；store 只认本地路径，所以在这里翻译一次
@@ -948,6 +950,7 @@ end
 function Session:_reset()
 	self._gen = self._gen + 1
 	self._closed = false
+	self._restarting = false
 	self.protocol = nil
 	self.transport = nil
 	self.threads_by_id = {}
@@ -1021,6 +1024,7 @@ function Session:restart(opts, cb)
 		return true
 	end
 
+	self._restarting = true
 	self:once_closed(boot)
 	self:stop("restart", {
 		-- launch 的 restart 意味着旧 debuggee 该死；attach 只是重新连
