@@ -217,8 +217,24 @@ function M.install_builtin()
 	})
 	M.register({
 		type = "delve",
+		-- dlv dap 是 TCP server，不走 stdio：自己挑端口、把 ${port} 填进 --listen
 		command = "dlv",
-		args = { "dap" },
+		args = { "dap", "--listen=127.0.0.1:{port}" },
+		transport = {
+			kind = "spawn_tcp",
+			command = "dlv",
+			args = { "dap", "--listen=127.0.0.1:{port}" },
+			ready_pattern = "DAP server listening",
+		},
+		-- delve 的 stdin 不是 tty（nvim 里 spawn 出来的进程拿不到终端）：
+		-- 不加这个，dlv 会在启动被调试程序时直接失败，只打一行 "Type 'dlv help' …"。
+		prepare = function(config)
+			config.arguments = config.arguments or {}
+			if config.arguments.allowNonTerminalInteractive == nil then
+				config.arguments.allowNonTerminalInteractive = true
+			end
+			return config
+		end,
 		default_request = "launch",
 		aliases = { "go", "dlv" },
 	})

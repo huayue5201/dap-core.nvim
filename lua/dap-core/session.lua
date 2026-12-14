@@ -253,8 +253,20 @@ function Session:_spawn(spec)
 		})
 		return t:start()
 	end
+	if spec.kind == "spawn_tcp" then
+		local t = Transport.spawn_tcp(spec.command, spec.args, {
+			cwd = spec.cwd,
+			env = spec.env,
+			on_data = on_data,
+			on_exit = function(code)
+				on_exit(code, "adapter_exited")
+			end,
+			on_error = on_error,
+		})
+		return t:start()
+	end
 	if spec.kind ~= "stdio" then
-		return nil, Err.new("invalid_spec", "transport.kind must be stdio|tcp")
+		return nil, Err.new("invalid_spec", "transport.kind must be stdio|tcp|spawn_tcp")
 	end
 	local t = Transport.stdio(spec.command, spec.args, {
 		cwd = spec.cwd,

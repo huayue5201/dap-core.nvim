@@ -147,6 +147,9 @@ describe("adapters", function()
 		assert_eq("delve", spec.type)
 		assert_eq("dlv", spec.transport.command)
 		assert_eq("dap", spec.transport.args[1])
+		-- delve 是 TCP server：走 spawn_tcp，端口占位符用单花括号（${} 归配置层）
+		assert_eq("spawn_tcp", spec.transport.kind)
+		assert_eq("--listen=127.0.0.1:{port}", spec.transport.args[2])
 	end)
 
 	it("lets a configuration override the transport", function()

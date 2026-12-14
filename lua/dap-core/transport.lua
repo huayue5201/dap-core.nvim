@@ -184,6 +184,216 @@ function Tcp:start()
 	return self
 end
 
+-- ── spawn_tcp：起 adapter（它自己监听端口），再连上去 ────────────────────────
+--
+-- delve 就是这样：`dlv dap --listen=127.0.0.1:PORT` 是个 TCP server，不走 stdio。
+--
+-- 两个坑，都在这里消化：
+--   1. 端口要自己挑（bind 0 让内核给），把 {port} 替换进参数；
+--   2. **连接成功不等于 adapter 准备好读了**。listen 一执行，内核就替它接
+--      transmission 的三次握手，dlv 这时还没进自己的读循环，早到的字节会被丢掉
+--      （表现为 initialize 永远没有响应，然后 client 侧超时）。
+--      所以先等 adapter 自己在输出里报"在听了"（ready_pattern），连上去之后再
+--      flush 之前排队的写。等不到就按 ready_timeout 兜底。
+
+local SpawnTcp = setmetatable({}, { __index = Tcp })
+SpawnTcp.__index = SpawnTcp
+
+---@param cmd string
+---@param args string[]?  参数里的 {port} 会被替换成实际端口
+---                       （用单花括号：${...} 是配置层的变量替换，这里不能抢）
+---@param opts { cwd:string?, env:table?, ready_pattern:string?, ready_timeout:integer?,
+---               retries:integer?, on_data:fun(bytes:string), on_exit:fun(code:integer), on_error:fun(err:table) }
+function M.spawn_tcp(cmd, args, opts)
+	local self = M.base(opts)
+	self.cmd = cmd
+	self.args = args or {}
+	self.cwd = opts.cwd
+	self.env = opts.env
+	self.ready_pattern = opts.ready_pattern
+	self.ready_timeout = opts.ready_timeout or 5000
+	self._tries = opts.retries or 100
+	self._queue = {}
+	self._ready = false
+	self._starting = false
+	return setmetatable(self, SpawnTcp)
+end
+
+local function pick_port()
+	local luv = get_uv()
+	local probe = luv.new_tcp()
+	local ok, err = pcall(function()
+		probe:bind("127.0.0.1", 0)
+	end)
+	if not ok then
+		probe:close()
+		return nil, err
+	end
+	local sock = probe:getsockname()
+	local port = type(sock) == "table" and sock.port or nil
+	probe:close()
+	return port
+end
+
+function SpawnTcp:write(bytes)
+	if not self._ready then
+		-- 还没连上/还没确认 adapter 在读：排队，连上后一次写出去
+		self._queue[#self._queue + 1] = bytes
+		return true
+	end
+	self._pipe:write(bytes)
+	return true
+end
+
+function SpawnTcp:_flush()
+	local q = self._queue
+	self._queue = {}
+	for _, bytes in ipairs(q) do
+		self._pipe:write(bytes)
+	end
+end
+
+function SpawnTcp:_connect()
+	if self._starting or self._closed or self._ready then
+		return
+	end
+	self._starting = true
+	local luv = get_uv()
+	local port = self.port
+	local pipe = luv.new_tcp()
+	self._pipe = pipe
+	local tries = 0
+	local timer = luv.new_timer()
+	local function attempt()
+		if self._closed then
+			return
+		end
+		pipe:connect("127.0.0.1", port, function(err)
+			if self._closed then
+				return
+			end
+			if err then
+				tries = tries + 1
+				if tries >= self._tries then
+					self:close()
+					self.on_error(Err.new("connect_failed", err, { host = "127.0.0.1", port = port }))
+					return
+				end
+				timer:start(50, 0, attempt)
+				return
+			end
+			timer:stop()
+			timer:close()
+			self._ready = true
+			self._starting = false
+			pipe:read_start(function(read_err, data)
+				if read_err then
+					self.on_error(Err.new("read_failed", tostring(read_err)))
+					return
+				end
+				if data then
+					self.on_data(data)
+				else
+					self._closed = true
+					self.on_exit(0)
+				end
+			end)
+			self:_flush()
+		end)
+	end
+	attempt()
+end
+
+function SpawnTcp:start()
+	local luv = get_uv()
+	local port, perr = pick_port()
+	if not port then
+		self._closed = true
+		self.on_error(Err.new("no_port", "cannot pick a free port: " .. tostring(perr)))
+		return self
+	end
+	self.port = port
+	local args = {}
+	for _, v in ipairs(self.args) do
+		args[#args + 1] = (tostring(v):gsub("%{port}", tostring(port)))
+	end
+
+	-- adapter 的 stdout/stderr 拿来判断"它在听了"。注意 luv 不允许同一个 pipe
+	-- 同时占两个 stdio 槽位（会 spawn 失败），所以两个管道各看一遍。
+	local out = luv.new_pipe(false)
+	local errp = luv.new_pipe(false)
+	self._out = out
+	self._err = errp
+	local buf = ""
+	local connect_timer = luv.new_timer()
+	self._connect_timer = connect_timer
+	local function connect_now()
+		connect_timer:stop()
+		self:_connect()
+	end
+	connect_timer:start(self.ready_timeout, 0, function()
+		-- 没等到就绪提示（不是所有 adapter 都会打印）：直接连
+		connect_now()
+	end)
+
+	self._handle = luv.spawn(self.cmd, {
+		args = args,
+		cwd = self.cwd,
+		env = self.env,
+		stdio = { nil, out, errp },
+	}, function(code)
+		if not self._closed then
+			self._closed = true
+			self.on_exit(code or 0)
+		end
+	end)
+	if not self._handle then
+		self._closed = true
+		self.on_error(Err.new("spawn_failed", "cannot spawn adapter", { command = self.cmd }))
+		return self
+	end
+
+	local function watch(pipe)
+		pipe:read_start(function(err, data)
+			if err or not data then
+				return
+			end
+			buf = buf .. data
+			if self.ready_pattern and buf:find(self.ready_pattern, 1, true) and not self._ready then
+				connect_now()
+			elseif not self.ready_pattern then
+				-- 没有就绪提示：看到第一行输出就开始连（比死等超时快）
+				connect_now()
+			end
+		end)
+	end
+	watch(out)
+	watch(errp)
+	return self
+end
+
+function SpawnTcp:close()
+	if self._connect_timer and not self._connect_timer:is_closing() then
+		self._connect_timer:stop()
+		self._connect_timer:close()
+	end
+	if self._pipe and not self._pipe:is_closing() then
+		self._pipe:close()
+	end
+	if self._out and not self._out:is_closing() then
+		self._out:close()
+	end
+	if self._err and not self._err:is_closing() then
+		self._err:close()
+	end
+	if self._handle and not self._handle:is_closing() then
+		self._handle:kill("sigterm")
+		self._handle:close()
+	end
+	self._closed = true
+	self._ready = false
+end
+
 function Tcp:write(bytes)
 	if self._closed or not self._pipe then
 		return false, Err.new("transport_closed", "cannot write to closed transport")
