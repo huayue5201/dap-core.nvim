@@ -98,6 +98,25 @@ core 不解释它，描述符自己决定吃不吃；`core.resolve(anchor)` 把�
 core 不知道 keymap、不知道浮窗、不知道 REPL、不知道是否有人看着屏幕。
 因此 core 可以被 neotest、CI、AI 代理直接使用——它们只发 intent、读 snapshot。
 
+### P8 会话策略：不让调用方等，也不让 adapter 挂
+
+DAP 是"请求-响应 + 事件"的线协议，它没有规定超时，也没有规定谁来实现
+`runInTerminal` 这类**反向**请求。这两块正是普通客户端最容易烂掉的地方，core 必须显式处理：
+
+| 问题 | 做法 | 为什么不是"抄 nvim-dap" |
+| --- | --- | --- |
+| adapter 不回请求 | `Session:request` 自带超时（默认 30s，per-command 可覆盖，0 = 不超时），到点回 `request_timeout` 并把 seq 从 pending 摘除 | 迟到的响应绝不能再触发回调，否则会有"一次请求两次结果"的竞态 |
+| adapter 反向请求 | `on_request(fn)` 钩子 + `env.run_in_terminal` 注入点；无人处理时**明确回失败** | 回失败 adapter 会走降级路径；不回答则 adapter 与用户一起卡死 |
+| 重启 | `restart()` 默认整轮重启：disconnect → 用同一 spec 重新 spawn → 重跑配置钩子（断点从 store 重放） | 断点是跨会话事实，重启不能要求调用方重设；旧 transport 的回调用"代际"守卫失效 |
+| 关闭顺序 | `_shutdown` 幂等 + `once_closed` 钩子；`stop` 先 DAP disconnect/terminate，2s 兜底 | 否则重启时新旧会话的定时器会互相关闭对方 |
+
+这三件事都不产生 UI 语义，因此留在 core；`runInTerminal` 的"终端长什么样"才属于 UI（通过 env 覆盖）。
+
+`restart` 的两种模式语义不同，别混：
+- `mode="full"`（默认）：旧 adapter 进程结束，新进程从零协商能力、重放断点。**任何 adapter 都适用。**
+- `mode="request"`：发 DAP `restart` 请求。省一次 spawn，但 adapter 可能重发 `initialized`
+  并要求重设断点；当前实现不重跑配置阶段，只在 adapter 已知不需要时使用。
+
 ## 3. 公开契约（唯一的 ABI）
 
 ```lua

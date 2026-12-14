@@ -130,6 +130,24 @@ local function mark(domain) dirty[domain] = true; schedule_flush() end
 - domain：`signs` / `stopped` / `threads` / `breakpoints` / `output` / `session`
 - `session.event.output` 这类流事件直接 append 到 buffer 末尾，**不进 snapshot、不触发重绘**；
 - 输出是流，面板是快照，生命周期不同，不要混在一个渲染路径里。
+- `session.restarted` 与 `session.state` 走同一个 `session` domain：重绘的是"会话横幅/状态栏"，
+  断点不用重画（它们本来就在 store 里，重启后状态会经 `breakpoint.updated` 回来）。
+
+终端是 UI 的活：core 只声明"我能开进程"，长什么样由 UI 决定：
+
+```lua
+core.setup({ env = {
+  run_in_terminal = function(spec, cb)   -- spec: {kind, cwd, args, env, title}
+    local buf = vim.api.nvim_create_buf(false, true)  -- :terminal 到独立 buffer
+    vim.fn.jobstart(spec.args, { term = true, cwd = spec.cwd, env = spec.env })
+    cb({ processId = vim.fn.jobpid(-1), shellProcessId = vim.fn.jobpid(-1) })
+    return true
+  end,
+} })
+```
+
+不提供它时，core 的降级实现是"spawn 但不开窗口"（进程能跑，输出看不见）——
+比让 js-debug / dlv 这类依赖 `runInTerminal` 的 adapter 直接失败要好。
 
 ## 7. 不要做
 
@@ -147,6 +165,7 @@ local function mark(domain) dirty[domain] = true; schedule_flush() end
 | 断点不分会话 | 多会话时无法"只给 A 会话下断点" | `bp.session_id` / `bp.adapter_id` 字段已留，未使用 |
 | 无 adapter 注册表 | 调用方每次都要写完整 `spec` | 阶段二可加 `dap-core.adapters`，但它是便利层，不是核心 |
 | 无反汇编/内存视图 | instruction / data 断点只能靠 API 建 | 属 UI 阶段，core 不需要知道 |
+| `startDebugging`（子会话）未实现 | js-debug 的子进程调试不可用 | 反向请求已回失败，adapter 走降级；多会话落地后再接 |
 
 ## 9. 落地顺序
 

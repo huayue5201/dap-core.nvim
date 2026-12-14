@@ -17,14 +17,19 @@ local M = {}
 
 local ctx = nil
 
----@param opts { env:table?, caps:table? }
+---@param opts { env:table?, caps:table?, request_timeout:integer? }
 ---@return table ctx
 function M.setup(opts)
 	opts = opts or {}
 	env_mod.configure(opts.env)
 	local bus = Bus.new()
 	local bps = breakpoint_mod.new({ bus = bus, env = env_mod.get() })
-	local session = Session.new({ bus = bus, env = env_mod.get(), caps = opts.caps })
+	local session = Session.new({
+		bus = bus,
+		env = env_mod.get(),
+		caps = opts.caps,
+		request_timeout = opts.request_timeout,
+	})
 	bps.sync:attach(session)
 
 	ctx = {
@@ -217,6 +222,12 @@ end
 
 function M.stop(reason)
 	return M.apply({ type = "session.stop", reason = reason })
+end
+
+--- 重启（等价于 apply({type="session.restart", ...})）
+function M.restart(opts)
+	opts = opts or {}
+	return M.apply({ type = "session.restart", arguments = opts.arguments, mode = opts.mode })
 end
 
 return M

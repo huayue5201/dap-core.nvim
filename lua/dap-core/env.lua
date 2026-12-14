@@ -45,6 +45,53 @@ local function default_env()
 			local luv = get_uv()
 			return luv and luv.now() or os.time() * 1000
 		end,
+		-- runInTerminal 的降级实现：把命令 spawn 出去，但不开终端窗口
+		-- （debuggee 会跑，输出看不见）。UI 层应当用 env.configure{ run_in_terminal = ... }
+		-- 换成真正的终端窗口；core 只要求它能启动进程并回报 pid。
+		---@param spec { kind:string?, cwd:string?, args:string[], env:table?, title:string? }
+		---@param cb fun(body:table)
+		---@return boolean ok
+		run_in_terminal = function(spec, cb)
+			local luv = get_uv()
+			if not luv or type(spec.args) ~= "table" or #spec.args == 0 then
+				return false
+			end
+			local cmd = spec.args[1]
+			local args = {}
+			for i = 2, #spec.args do
+				args[#args + 1] = spec.args[i]
+			end
+			local env_list = nil
+			if spec.env and vim and vim.fn then
+				local base = vim.fn.environ()
+				for k, v in pairs(spec.env) do
+					base[k] = v
+				end
+				env_list = {}
+				for k, v in pairs(base) do
+					env_list[#env_list + 1] = k .. "=" .. tostring(v)
+				end
+			end
+			local handle, pid
+			local ok = pcall(function()
+				handle, pid = luv.spawn(cmd, {
+					args = args,
+					cwd = spec.cwd,
+					env = env_list,
+					stdio = { nil, nil, nil },
+				}, function()
+					if handle and not handle:is_closing() then
+						handle:close()
+					end
+				end)
+			end)
+			if not ok or not handle then
+				return false
+			end
+			-- 保留 handle 引用，进程退出时由回调关闭（否则子进程无人回收）
+			cb({ processId = pid, shellProcessId = pid })
+			return true
+		end,
 		log = function() end,
 	}
 end

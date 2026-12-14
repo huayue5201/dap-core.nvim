@@ -23,6 +23,7 @@ local REQUIRED = {
 	["breakpoint.import"] = { "data" },
 	["session.start"] = { "spec" },
 	["session.stop"] = {},
+	["session.restart"] = {},
 	["session.request"] = { "command" },
 }
 
@@ -207,7 +208,14 @@ function M.apply(ctx, intent)
 		return { phase = session:phase() }
 
 	elseif intent.type == "session.stop" then
-		session:stop(intent.reason)
+		session:stop(intent.reason, { terminate_debuggee = intent.terminate_debuggee })
+		return { phase = session:phase() }
+
+	elseif intent.type == "session.restart" then
+		local ok, err = session:restart({ arguments = intent.arguments, mode = intent.mode })
+		if not ok then
+			return nil, err
+		end
 		return { phase = session:phase() }
 
 	elseif intent.type == "session.request" then

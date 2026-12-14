@@ -20,6 +20,17 @@ local M = {}
 --- 只有这些状态允许发请求（DAP 的请求大多是状态相关的）
 local REQUEST_STATES = { initializing = true, configuring = true, running = true, stopped = true }
 
+--- 默认 per-command 超时（毫秒）。nil = 用 session 默认；0 = 永不超时。
+--- launch / attach 不设超时：它们的响应可能一直挂到调试结束（规范并未禁止）。
+local DEFAULT_TIMEOUTS = {
+	initialize = 15000,
+	launch = 0,
+	attach = 0,
+	configurationDone = 15000,
+	disconnect = 3000,
+	terminate = 5000,
+}
+
 local Session = {}
 Session.__index = Session
 
@@ -43,6 +54,15 @@ function M.new(opts)
 		_configure_hooks = {},
 		_configured = false,
 		_closed = false,
+		-- 请求超时：adapter 不回时不让调用方永久 pending。0 = 不超时。
+		request_timeout = opts.request_timeout == nil and 30000 or opts.request_timeout,
+		timeouts = {}, -- per-command 覆盖（set_command_timeout）
+		-- 反向请求（runInTerminal 等）的处理器；见 Session:on_request
+		_request_handlers = {},
+		-- 会话代际：重启后旧的 transport/定时器回调一律失效
+		_gen = 0,
+		_close_hooks = {},
+		_caps_override = opts.caps,
 	}, Session)
 	self.state = State.new({
 		on_transition = function(from, to, meta)
@@ -60,6 +80,26 @@ end
 
 function Session:phase()
 	return self.state:get()
+end
+
+---@param ms integer? n 毫秒；0 或 nil 关闭超时
+function Session:set_request_timeout(ms)
+	self.request_timeout = ms or 0
+end
+
+---@param command string
+---@param ms integer? 0 = 该命令永不超时
+function Session:set_command_timeout(command, ms)
+	self.timeouts[command] = ms
+end
+
+--- 注册一个关闭钩子（只触发一次）。已经关闭时立即执行。
+function Session:once_closed(fn)
+	if self._closed then
+		pcall(fn)
+		return
+	end
+	table.insert(self._close_hooks, fn)
 end
 
 --- 是否已经可以下发断点。initializing 阶段 adapter 还没准备好，
@@ -133,7 +173,8 @@ function Session:start(spec)
 		linesStartAt1 = true,
 		columnsStartAt1 = true,
 		pathFormat = "path",
-		supportsRunInTerminalRequest = false,
+		-- 只有 env 真的能执行 runInTerminal 时才声明支持（对 adapter 撒谎只会让它等死）
+		supportsRunInTerminalRequest = self.env.run_in_terminal ~= nil,
 		supportsVariableType = true,
 		supportsVariablePaging = true,
 		supportsMemoryReferences = true,
@@ -143,7 +184,7 @@ function Session:start(spec)
 		merged[k] = v
 	end
 
-	self.protocol:request("initialize", merged, function(ierr, body)
+	self:request("initialize", merged, function(ierr, body)
 		if ierr then
 			self.bus:emit("session.error", { stage = "initialize", err = ierr })
 			self:_shutdown("initialize_failed")
@@ -153,7 +194,7 @@ function Session:start(spec)
 		self.caps:merge(body and (body.capabilities or body) or {})
 		self.bus:emit("session.capabilities", { capabilities = self.caps:raw() })
 		local verb = spec.request == "attach" and "attach" or "launch"
-		self.protocol:request(verb, spec.arguments or {}, function(lerr, lbody)
+		self:request(verb, spec.arguments or {}, function(lerr, lbody)
 			if lerr then
 				self.bus:emit("session.error", { stage = verb, err = lerr })
 				self:_shutdown(verb .. "_failed")
@@ -166,19 +207,36 @@ function Session:start(spec)
 end
 
 function Session:_spawn(spec)
+	-- 代际守卫：重启后旧 transport 的 on_data/on_exit 必须安静地失效，
+	-- 否则旧进程退出会把新会话一起关掉。
+	local gen = self._gen
+	local function on_data(bytes)
+		if self._gen ~= gen then
+			return
+		end
+		if self.protocol then
+			self.protocol:receive(bytes)
+		end
+	end
+	local function on_exit(code, reason)
+		if self._gen ~= gen then
+			return
+		end
+		self:_shutdown(reason .. ":" .. tostring(code))
+	end
+	local function on_error(e)
+		if self._gen ~= gen then
+			return
+		end
+		self.bus:emit("session.error", { stage = "transport", err = e })
+	end
 	if spec.kind == "tcp" then
 		local t = Transport.tcp(spec.host or "127.0.0.1", spec.port, {
-			on_data = function(bytes)
-				if self.protocol then
-					self.protocol:receive(bytes)
-				end
-			end,
+			on_data = on_data,
 			on_exit = function(code)
-				self:_shutdown("remote_closed:" .. tostring(code))
+				on_exit(code, "remote_closed")
 			end,
-			on_error = function(e)
-				self.bus:emit("session.error", { stage = "transport", err = e })
-			end,
+			on_error = on_error,
 		})
 		return t:start()
 	end
@@ -188,32 +246,32 @@ function Session:_spawn(spec)
 	local t = Transport.stdio(spec.command, spec.args, {
 		cwd = spec.cwd,
 		env = spec.env,
-		on_data = function(bytes)
-			if self.protocol then
-				self.protocol:receive(bytes)
-			end
-		end,
+		on_data = on_data,
 		on_exit = function(code)
-			self:_shutdown("adapter_exited:" .. tostring(code))
+			on_exit(code, "adapter_exited")
 		end,
-		on_error = function(e)
-			self.bus:emit("session.error", { stage = "transport", err = e })
-		end,
+		on_error = on_error,
 	})
 	return t:start()
 end
 
 -- ── 请求 ────────────────────────────────────────────────────────────────────
 
+--- 请求 + 超时策略。
+--- 超时不属于 DAP 协议（adapter 完全可以不回），所以只在 client 侧兜底：
+--- 到点后用 request_timeout 错误回调一次，并把 seq 从 pending 表里摘掉，
+--- 迟到的响应于是被协议层直接丢弃，不会二次触发回调。
 ---@param command string
 ---@param args table?
 ---@param cb fun(err:table?, body:table?)?
-function Session:request(command, args, cb)
+---@param opts { timeout_ms:integer? }?  timeout_ms = 0 表示这次不超时
+function Session:request(command, args, cb, opts)
 	if not self.protocol then
+		local e = Err.new("not_active", "session is not running")
 		if cb then
-			cb(Err.new("not_active", "session is not running"))
+			cb(e)
 		end
-		return nil, Err.new("not_active", "session is not running")
+		return nil, e
 	end
 	if not REQUEST_STATES[self.state:get()] then
 		local e = Err.new("illegal_request", "request not allowed in phase " .. self.state:get(), {
@@ -225,7 +283,57 @@ function Session:request(command, args, cb)
 		end
 		return nil, e
 	end
-	return self.protocol:request(command, args, cb)
+
+	local ms = opts and opts.timeout_ms or nil
+	if ms == nil then
+		ms = self.timeouts[command]
+	end
+	if ms == nil then
+		ms = DEFAULT_TIMEOUTS[command]
+	end
+	if ms == nil then
+		ms = self.request_timeout
+	end
+
+	local gen = self._gen
+	local finished = false
+	local cancel_timer = nil
+	local function finish(err, body)
+		if finished or self._gen ~= gen then
+			return
+		end
+		finished = true
+		if cancel_timer then
+			cancel_timer()
+			cancel_timer = nil
+		end
+		if cb then
+			cb(err, body)
+		end
+	end
+
+	local seq, rerr = self.protocol:request(command, args, finish)
+	if not seq then
+		return nil, rerr
+	end
+	if ms and ms > 0 then
+		cancel_timer = self.env.set_timeout(function()
+			if finished then
+				return
+			end
+			finished = true
+			self.protocol:forget(seq)
+			local e = Err.new("request_timeout", "adapter did not answer in " .. ms .. "ms", {
+				command = command,
+				timeout_ms = ms,
+			})
+			self.bus:emit("session.error", { stage = "timeout", command = command, err = e })
+			if cb then
+				cb(e)
+			end
+		end, ms)
+	end
+	return seq
 end
 
 --- 便捷包装（都属于协议层，不含 UI 语义）
@@ -397,7 +505,7 @@ function Session:_finish_configure()
 		end
 	end
 	if self.caps:supports("configuration_done") then
-		self.protocol:request("configurationDone", nil, function(err)
+		self:request("configurationDone", nil, function(err)
 			if err then
 				self.bus:emit("session.error", { stage = "configurationDone", err = err })
 			end
@@ -408,14 +516,81 @@ function Session:_finish_configure()
 	end
 end
 
---- adapter 反向请求（runInTerminal / startDebugging 等）。core 只发事件，不实现终端。
-function Session:_on_reverse_request(req)
-	self.bus:emit("session.reverse_request", { request = req })
-	if req.command ~= "runInTerminal" then
-		if self.protocol then
-			self.protocol:respond(req, false)
+--- 注册反向请求处理器（runInTerminal / startDebugging / terminals ...）。
+---
+--- handler(req, respond) 的返回值决定语义：
+---   * true              → 我已经调用过 respond()，别再管
+---   * table             → 作为 body 自动回成功
+---   * nil/false         → 不处理，交给下一个 handler / 默认逻辑
+--- 返回一个注销函数。
+function Session:on_request(fn)
+	table.insert(self._request_handlers, fn)
+	return function()
+		for i, h in ipairs(self._request_handlers) do
+			if h == fn then
+				table.remove(self._request_handlers, i)
+				return
+			end
 		end
 	end
+end
+
+--- adapter 反向请求的统一出口。
+--- core 不做终端，但必须能**正确回答**：不回答会让 adapter 永远等下去。
+--- 优先级：注册的 handler → env.run_in_terminal（有就支持 runInTerminal）→ 明确失败。
+function Session:_on_reverse_request(req)
+	if not self.protocol then
+		return
+	end
+	local gen = self._gen
+	local responded = false
+	local function respond(success, body)
+		if responded or self._gen ~= gen or not self.protocol then
+			return
+		end
+		responded = true
+		self.protocol:respond(req, success, body)
+	end
+
+	self.bus:emit("session.reverse_request", { request = req, respond = respond })
+
+	for _, h in ipairs(self._request_handlers) do
+		local ok, res = pcall(h, req, respond)
+		if not ok then
+			self.bus:emit("session.error", { stage = "reverse_request", err = res })
+		elseif responded then
+			return
+		elseif res == true then
+			return
+		elseif type(res) == "table" then
+			respond(true, res)
+			return
+		end
+	end
+
+	if req.command == "runInTerminal" and self.env.run_in_terminal then
+		local args = req.arguments or {}
+		local ok, err = pcall(self.env.run_in_terminal, {
+			kind = args.kind,
+			cwd = args.cwd,
+			args = args.args,
+			env = args.env,
+			title = args.title,
+		}, function(body)
+			self.env.schedule(function()
+				respond(true, body or {})
+			end)
+		end)
+		if not ok then
+			self.bus:emit("session.error", { stage = "run_in_terminal", err = err })
+			respond(false)
+		end
+		return
+	end
+
+	-- 未实现的反向请求：明确回失败，让 adapter 走它的降级路径。
+	self.bus:emit("session.unhandled_request", { request = req })
+	respond(false)
 end
 
 -- ── 关闭 ────────────────────────────────────────────────────────────────────
@@ -442,27 +617,146 @@ function Session:_shutdown(reason)
 		end
 	end
 	self.bus:emit("session.closed", { reason = reason })
+	local hooks = self._close_hooks
+	self._close_hooks = {}
+	for _, fn in ipairs(hooks) do
+		local ok, err = pcall(fn)
+		if not ok then
+			self.bus:emit("session.error", { stage = "close_hook", err = err })
+		end
+	end
 end
 
---- 主动停止：先尝试 DAP disconnect（让 adapter 有机会清理），再关闭传输。
-function Session:stop(reason)
-	if not self.protocol or self._closed then
-		return
+--- 主动停止：先尝试 DAP disconnect/terminate（让 adapter 有机会清理），再关闭传输。
+---@param reason string? "terminate"|"disconnect"|"restart"|...
+---@param opts { terminate_debuggee:boolean?, restart:boolean?, on_closed:fun()? }?
+function Session:stop(reason, opts)
+	opts = opts or {}
+	if opts.on_closed then
+		self:once_closed(opts.on_closed)
 	end
-	local finish = function()
+	local gen = self._gen
+	local function finish()
+		if self._gen ~= gen then
+			return
+		end
 		self:_shutdown(reason or "client_disconnect")
+	end
+	if not self.protocol or self._closed then
+		finish()
+		return
 	end
 	if self.state:is("terminating") or self.state:is("terminated") then
 		finish()
 		return
 	end
-	if self.caps:supports("terminate_request") and reason == "terminate" then
-		self.protocol:request("terminate", {}, finish)
+	-- DAP: terminateDebuggee 缺省为 true（用户点了"停止调试"通常希望进程一起死）
+	local args = {
+		terminateDebuggee = opts.terminate_debuggee ~= nil and opts.terminate_debuggee
+			or reason == "terminate",
+	}
+
+	if self.caps:supports("terminate_request") and reason == "terminate" and not opts.restart then
+		if self.caps:supports("suspend_debuggee") then
+			args = { restart = false }
+		else
+			args = {}
+		end
+		self.protocol:request("terminate", args, finish)
 	else
-		self.protocol:request("disconnect", { terminateDebuggee = reason == "terminate" }, finish)
+		if opts.restart then
+			args.restart = true
+		end
+		self.protocol:request("disconnect", args, finish)
 	end
 	-- adapter 不响应也不至于卡死
 	self.env.set_timeout(finish, 2000)
+end
+
+--- 回到"可以重新 start"的干净状态。
+--- 只清会话级状态，不动 adapter spec / 断点（断点在 store 里，属于跨会话事实）。
+function Session:_reset()
+	self._gen = self._gen + 1
+	self._closed = false
+	self.protocol = nil
+	self.transport = nil
+	self.threads = {}
+	self.stopped = nil
+	self._configured = false
+	self._close_hooks = {}
+	if self._caps_override then
+		self.caps = self._caps_override
+		if self.caps.reset then
+			self.caps:reset()
+		end
+	else
+		self.caps:reset()
+	end
+end
+
+--- 重启。
+---@param opts { arguments:table?, mode:string? }?  mode = "request" 时只在 adapter 支持 restart 请求并且会话活着时原地重启；默认整轮重启（断开 + 用同一 spec 重新 spawn）。
+---@param cb fun(err:table?, body:table?)?
+function Session:restart(opts, cb)
+	opts = opts or {}
+	local prev = self.adapter
+	if not prev then
+		local e = Err.new("not_active", "no previous session to restart")
+		if cb then
+			cb(e)
+		end
+		return nil, e
+	end
+
+	local arguments = opts.arguments or prev.arguments
+	-- 1) 原地重启：debuggee 不换进程，断点在 adapter 侧保留。
+	if opts.mode ~= "full" and self:is_active() and self.caps:supports("restart_request") then
+		return self:request("restart", arguments, function(err, body)
+			if not err then
+				self.state:to("running")
+				self.bus:emit("session.restarted", { mode = "request" })
+			end
+			if cb then
+				cb(err, body)
+			end
+		end)
+	end
+
+	-- 2) 整轮重启：断开旧 adapter，再用同一 spec 启动。
+	local spec = util.copy(prev)
+	if opts.arguments then
+		spec.arguments = util.merge(prev.arguments or {}, opts.arguments)
+	end
+
+	local function boot()
+		if not self._closed then
+			self:_shutdown("restart")
+		end
+		self:_reset()
+		local ok, err = self:start(spec)
+		if not ok then
+			if cb then
+				cb(err)
+			end
+			return
+		end
+		self.bus:emit("session.restarted", { mode = "full", spec = spec })
+		if cb then
+			cb(nil, { restarted = true })
+		end
+	end
+
+	if self._closed or not self.protocol or self.state:is("detached") then
+		boot()
+		return true
+	end
+
+	self:once_closed(boot)
+	self:stop("restart", {
+		-- launch 的 restart 意味着旧 debuggee 该死；attach 只是重新连
+		terminate_debuggee = prev.request ~= "attach",
+	})
+	return true
 end
 
 return M

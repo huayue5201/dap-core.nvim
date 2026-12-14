@@ -106,6 +106,7 @@ for _, spec in ipairs({
 	"spec_breakpoint",
 	"spec_sync",
 	"spec_anchor",
+	"spec_session",
 	"spec_intent",
 }) do
 	print("# " .. spec)

@@ -91,6 +91,12 @@ function Proto:request(command, args, cb)
 	return seq
 end
 
+--- 放弃一个还没回应的请求：从 pending 表移除，回调不再触发。
+--- 超时由 Session 决定（protocol 只负责线），所以这里只提供"忘掉"这一半能力。
+function Proto:forget(seq)
+	self._pending[seq] = nil
+end
+
 function Proto:respond(request, success, body)
 	self:send({
 		seq = self:next_seq(),

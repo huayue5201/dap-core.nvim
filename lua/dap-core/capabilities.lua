@@ -79,6 +79,12 @@ function Caps:known()
 	return self._known
 end
 
+--- 回到"未协商"状态。重启会话时能力必须重新协商，否则会沿用上一个 adapter 的答案。
+function Caps:reset(raw)
+	self._raw = raw or {}
+	self._known = raw ~= nil
+end
+
 --- 供描述符使用：返回缺失的 capability 列表（空表 = 全部可用）
 function Caps:missing(keys)
 	local out = {}

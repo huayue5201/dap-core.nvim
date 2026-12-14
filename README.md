@@ -86,7 +86,15 @@ registry:register({
 | `register_breakpoint_kind(desc)` | 扩展点 |
 
 意图：`breakpoint.add/add_at/toggle_at/remove/patch/set_enabled/toggle/clear/import`、
-`session.start/stop/request`。
+`session.start/stop/restart/request`。
+
+会话层的三条策略（都不属于 DAP 协议，属于"别让调用方永远等下去"）：
+
+| 能力 | 入口 | 说明 |
+| --- | --- | --- |
+| 请求超时 | `setup{ request_timeout = 30000 }` / `session:set_command_timeout(cmd, ms)` | 到点回 `request_timeout` 错误并摘掉 pending；`0` = 不超时（`launch`/`attach` 默认如此） |
+| 反向请求 | `session:on_request(fn)` / `env.run_in_terminal` | 处理 `runInTerminal`、`startDebugging` 等；没人处理就明确回失败，而不是让 adapter 挂着 |
+| 重启 | `core.restart{ arguments?, mode? }` | 默认整轮重启（断开旧 adapter → 用同一 spec 重新 spawn，断点在 store 里自己回来）；`mode="request"` 且 adapter 支持 `restart` 时原地重启 |
 
 `add_at` / `toggle_at` 是 UI 的主路径：调用方给锚点（`{path, line, column}` 等），
 由描述符的 `from_anchor` 翻译成 payload：
@@ -97,6 +105,7 @@ core.apply({ type = "breakpoint.toggle_at", anchor = { path = file, line = 12, c
 ```
 
 事件：`session.state` `session.stopped` `session.continued` `session.terminated`
+`session.restarted` `session.reverse_request` `session.unhandled_request`
 `session.event.<name>` `breakpoint.added/updated/removed/cleared`
 `sync.sent/done/failed`。
 
@@ -138,7 +147,8 @@ end)
 | 状态机 / transport / protocol / session | 可用 |
 | 断点框架（5 种内置类型、配置期同步、响应回填） | 可用 |
 | 锚点解析（`from_anchor` / `matches` / `toggle_at` / `resolve`） | 可用 |
-| 测试 | 63 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`） |
+| 会话策略（请求超时、反向请求、restart、关闭钩子） | 可用 |
+| 测试 | 86 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`、`tests/integration_restart.lua`） |
 | UI（sign / virtual text / 列表） | 未做，属阶段二 |
 | adapter 配置注册表 | 未做，当前由调用方给 `spec` |
 
