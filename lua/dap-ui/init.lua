@@ -203,11 +203,22 @@ local function subscribe()
 		end
 	end)
 	on("session.launching", function(payload)
+		local spec = payload and payload.spec
+		local name = type(spec) == "table" and (spec.name or (spec.arguments and spec.arguments.name)) or nil
+		util.schedule(function()
+			vim.notify(
+				"dap: 正在启动调试" .. (name and (" · " .. tostring(name)) or "") .. "…",
+				vim.log.levels.INFO
+			)
+		end)
 		if panel then
 			panel.on_event("session.launching", payload)
 		end
 	end)
 	on("session.running", function(payload)
+		util.schedule(function()
+			vim.notify("dap: 调试已启动", vim.log.levels.INFO)
+		end)
 		if panel then
 			panel.on_event("session.started", payload)
 		end
@@ -254,6 +265,16 @@ local function subscribe()
 			if ev == "session.continued" or ev == "session.exited" then
 				stopped.clear()
 				inline.clear()
+				if ev == "session.exited" then
+					local code = payload and payload.exit_code
+					util.schedule(function()
+						vim.notify(
+							"dap: 调试进程已退出"
+								.. (code ~= nil and ("（exit code " .. tostring(code) .. "）") or ""),
+							vim.log.levels.INFO
+						)
+					end)
+				end
 			elseif ev == "session.terminated" or ev == "session.closed" then
 				stopped.clear()
 				inline.clear()

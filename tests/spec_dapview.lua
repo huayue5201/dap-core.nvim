@@ -26,6 +26,13 @@ describe("dapview", function()
 		assert_eq("C", list[#list].keymap)
 	end)
 
+	it("winbar 右侧显示状态文字", function()
+		dv.cfg.winbar.sections = { "watches", "scopes" }
+		dv.cfg.winbar.controls = { enabled = false, position = "right" }
+		local s = dv.winbar_string("watches", "已暂停")
+		assert(s:find("已暂停", 1, true), "winbar 应包含状态文字")
+	end)
+
 	it("winbar 含全部标签与键位提示，选中项用 TabSelected", function()
 		reset_cfg()
 		local s = dv.winbar_string("threads")

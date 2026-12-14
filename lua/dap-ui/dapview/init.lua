@@ -114,6 +114,8 @@ local state = {
 	cursor_by_section = {},
 	output_queue = {},
 	output_scheduled = false,
+	status = nil,
+	had_stop = false,
 }
 
 M.cfg = cfg
@@ -780,7 +782,7 @@ function M.section_list()
 end
 
 --- 纯函数：生成 winbar 字符串（便于单测）。
-function M.winbar_string(current)
+function M.winbar_string(current, status)
 	local parts = {}
 	parts[#parts + 1] = winbar_hl("", "TabFill")
 	local controls = cfg.winbar.controls or {}
@@ -815,8 +817,19 @@ function M.winbar_string(current)
 		parts[#parts + 1] = prefix .. desc .. suffix
 	end
 	parts[#parts + 1] = winbar_hl("", "TabFill")
+	local status_str = ""
+	if type(status) == "string" and status ~= "" then
+		status_str = winbar_hl(" " .. status .. " ", "FrameCurrent")
+	end
 	if controls.enabled and controls.position ~= "left" then
-		parts[#parts + 1] = "%=" .. controls_str()
+		local right = {}
+		if status_str ~= "" then
+			right[#right + 1] = status_str
+		end
+		right[#right + 1] = controls_str()
+		parts[#parts + 1] = "%=" .. table.concat(right, " ")
+	elseif status_str ~= "" then
+		parts[#parts + 1] = status_str
 	end
 	return table.concat(parts, "")
 end
@@ -826,7 +839,7 @@ function M.refresh_winbar()
 		return
 	end
 	if cfg.winbar.show then
-		vim.wo[state.win].winbar = M.winbar_string(state.section)
+		vim.wo[state.win].winbar = M.winbar_string(state.section, state.status)
 	else
 		vim.wo[state.win].winbar = ""
 	end
@@ -1546,31 +1559,71 @@ function M.on_event(event, payload)
 		return
 	end
 	if event == "session.stopped" then
+		state.had_stop = true
+		state.status = "已暂停"
 		state.model:on_stopped(payload)
 		state.model:sync_threads(snap())
 		if cfg.auto_open and not M.is_open() then
 			M.open()
 		end
 		M.render()
-	elseif event == "session.continued" or event == "session.exited" then
+	elseif event == "session.continued" then
+		state.status = "运行中"
+		state.model:reset({ keep_thread = true })
+		M.render()
+	elseif event == "session.exited" then
+		local code = payload and payload.exit_code
+		local suffix = code ~= nil and ("（exit code " .. tostring(code) .. "）") or ""
+		state.status = "已退出" .. suffix
+		state.model:console_append("── 调试进程已退出" .. suffix .. " ──", "console")
 		state.model:reset({ keep_thread = true })
 		M.render()
 	elseif event == "session.launching" then
 		-- 按 <leader>dr 立刻给反馈：面板先打开，等 attach/initialize 的那几秒不是"没反应"
+		state.had_stop = false
+		state.status = "启动中…"
 		if cfg.auto_open and not M.is_open() then
 			M.open()
 		end
 		M.render()
 	elseif event == "session.started" then
+		state.status = "运行中"
 		state.model:reset()
 		-- 启动后立刻把面板打开（即使还没停到断点），否则进程秒退时用户什么也看不到
 		if cfg.auto_open and not M.is_open() then
 			M.open()
 		end
 		M.render()
+	elseif event == "session.error" then
+		local err = payload and payload.err
+		local msg = type(err) == "table" and (err.message or err.code) or tostring(err or "unknown error")
+		local stage = payload and payload.stage or "debug"
+		state.status = "启动失败（" .. tostring(stage) .. "）"
+		state.model:console_append("✕ 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg), "error")
+		if cfg.auto_open and not M.is_open() then
+			M.open()
+		end
+		M.switch_section("console")
+		M.render()
 	elseif event == "session.terminated" or event == "session.closed" then
 		state.model:reset()
-		M.close()
+		if event == "session.terminated" then
+			if not state.status or state.status == "运行中" or state.status == "已暂停" then
+				state.status = "已结束"
+			end
+		elseif payload and payload.reason ~= "restart" then
+			if not state.status or state.status == "运行中" or state.status == "已暂停" then
+				state.status = "已结束"
+			end
+		end
+		-- 不自动关面板：否则无断点/秒退时用户看不到任何反馈；保留输出 section 方便查看
+		if M.is_open() then
+			if not state.had_stop and state.section ~= "console" then
+				state.section = "console"
+				state.model:set_section("console")
+			end
+			M.render()
+		end
 	elseif event == "session.thread" or event == "session.state" then
 		M.render()
 	elseif event == "session.output" then
@@ -1896,6 +1949,8 @@ end
 --- 初始化：cfg 与 dap-ui/init.lua 的配置结构对齐，额外支持 `dapview` 子表。
 function M.setup(opts, core)
 	opts = opts or {}
+	state.status = nil
+	state.had_stop = false
 	state.core = core or core_mod
 	state.model = Model.new(state.core)
 	state.model:on_change(function()

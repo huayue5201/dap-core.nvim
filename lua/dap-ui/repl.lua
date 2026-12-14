@@ -145,7 +145,13 @@ local function eval_expr(expr, frame_id, on_done)
 		-- 回调来自 socket（fast event context），buffer 操作必须回主循环
 		local lines, is_err
 		if err then
-			lines = { "✕ " .. tostring(err.message or err) }
+			local msg = tostring(err.message or err)
+			if err.code == "not_active" or msg:find("not running", 1, true) then
+				msg = "当前没有活动调试会话：先按 <leader>dr 启动调试，程序停在断点后再求值"
+			elseif err.code == "illegal_request" then
+				msg = msg .. "（当前会话阶段不允许求值）"
+			end
+			lines = { "✕ " .. msg }
 			is_err = true
 		else
 			local text = body and body.result
@@ -179,6 +185,16 @@ local function process_jobs()
 	end
 	local snap = core().snapshot()
 	local session = snap and snap.sessions and snap.sessions[1]
+	if not session or not session.phase or session.phase == "detached" or session.phase == "terminated" then
+		local util = require("dap-ui.util")
+		util.schedule(function()
+			append_error(
+				"当前没有活动调试会话：先按 <leader>dr 启动调试，程序停在断点后再求值"
+			)
+			next_job()
+		end)
+		return
+	end
 	if session and session.stopped then
 		-- 有停住线程就用栈顶帧求值（有些 adapter 没有 frame 会拒绝）
 		local done = false
