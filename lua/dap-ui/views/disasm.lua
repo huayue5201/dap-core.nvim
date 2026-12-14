@@ -79,9 +79,18 @@ function M.refresh(o)
 				state.lines = {}
 			else
 				local lines = {}
-				for _, l in ipairs((resp and resp.lines) or {}) do
+				local raw = {}
+				if type(resp) == "table" then
+					raw = type(resp.instructions) == "table" and resp.instructions
+						or (type(resp.lines) == "table" and resp.lines)
+						or (type(resp[1]) == "table" and resp)
+						or {}
+				end
+				for _, l in ipairs(raw) do
 					local loc = nil
-					if type(l.source) == "table" and l.source.path and l.source.path ~= "" then
+					if type(l.location) == "table" and l.location.path and l.location.path ~= "" then
+						loc = { path = l.location.path, line = l.location.line }
+					elseif type(l.source) == "table" and l.source.path and l.source.path ~= "" then
 						loc = { path = l.source.path, line = l.line }
 					end
 					table.insert(lines, {
@@ -106,8 +115,8 @@ function M.refresh(o)
 			end
 		end)
 	end
-	if o.frame_id then
-		run(o.frame_id)
+	if o.reference then
+		run(o.reference)
 		return true
 	end
 	core.query("stack_trace", { thread_id = thread_id, session_id = o.session_id }, function(err, resp)
@@ -119,6 +128,14 @@ function M.refresh(o)
 		end
 		local frames = resp or {}
 		local frame = frames[1]
+		if o.frame_id then
+			for _, f in ipairs(frames) do
+				if f.id == o.frame_id then
+					frame = f
+					break
+				end
+			end
+		end
 		run(frame and (frame.instructionPointerReference or frame.memoryReference))
 	end)
 	return true
