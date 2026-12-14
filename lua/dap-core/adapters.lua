@@ -122,6 +122,14 @@ function M.resolve(type_name, config, ctx)
 	end
 	config = util.copy(config or {})
 
+	-- 先把 ${...} 展开掉：prepare 钩子要吃真实路径（否则 cwd="${workspaceFolder}" 时
+	-- 连 Cargo.toml 都读不到）。后面还会再 substitute 一次，已展开的串原样通过。
+	local substituted, serr = Config.substitute(config, ctx)
+	if substituted == nil then
+		return nil, serr
+	end
+	config = substituted
+
 	-- prepare 钩子：发行版助手（venv 探测、按 buffer 推断 program、拼 transport）在这里改配置。
 	-- 放在 schema 校验之前，这样它补出来的字段也受校验；返回值可以是一张新表。
 	if type(def.prepare) == "function" then
