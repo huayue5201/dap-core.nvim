@@ -115,6 +115,13 @@ local META = {
 			input = { type = "table", desc = "input 定义，至少含 id" },
 		},
 	},
+	["config.set_filetype"] = {
+		desc = '把文件类型绑定到一条配置（"开 .py 文件时默认启动哪条"），name 省略即解绑。',
+		params = {
+			filetype = { type = "string", desc = "vim filetype，如 python/go/javascript" },
+			name = { type = "string", desc = "配置名" },
+		},
+	},
 	["config.schema"] = {
 		desc = "查某个 adapter 的配置字段契约（来自它的 configurationAttributes）：返回 fields[{key,kind,required,default,enum}]。先查再填 session.launch 的 config。",
 		params = {

@@ -53,6 +53,12 @@ local function default_env()
 		cwd = function()
 			return vim and vim.fn and vim.fn.getcwd() or nil
 		end,
+		filetype = function()
+			if vim and vim.bo then
+				return vim.bo.filetype
+			end
+			return nil
+		end,
 		current_file = function()
 			if not (vim and vim.fn) then
 				return nil

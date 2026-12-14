@@ -299,6 +299,7 @@ function M.snapshot()
 		configurations = c.configs:list(),
 		inputs = c.configs:input_list(),
 		compounds = c.configs:compound_list(),
+		filetypes = c.configs.filetypes,
 		adapters = c.adapters.list(),
 		kinds = (function()
 			local out = {}
@@ -524,8 +525,27 @@ function M.adapters()
 	return M._ensure().adapters.list()
 end
 
---- adapter 发布的字段契约（configurationAttributes），没有就返回 nil。
---- UI 表单 / AI 工具从这里取字段，不手写第二份定义。
+--- 文件类型 → 配置名的映射。
+function M.filetypes()
+	return M._ensure().configs.filetypes
+end
+
+--- "当前文件类型默认用哪条配置"；给 UI 的 launch 无参入口用。
+---@param filetype string? 省略则取当前 buffer 的 filetype
+---@return table|nil configuration
+function M.default_configuration(filetype)
+	local c = M._ensure()
+	local ft = filetype
+	if ft == nil then
+		local env = require("dap-core.env").get()
+		ft = env and env.filetype and env.filetype()
+	end
+	if not ft then
+		return nil
+	end
+	return c.configs:configuration_for(ft)
+end
+
 --- 所有 compound（"同时启动多个配置"）。没有就返回空表。
 function M.compounds()
 	return M._ensure().configs:compound_list()

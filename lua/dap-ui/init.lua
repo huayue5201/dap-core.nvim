@@ -275,6 +275,9 @@ end
 
 --- 启动配置（选配置 → 启动；缺 ${input:} 会问一次）。
 function M.launch(target)
+	if target == nil then
+		return require("dap-ui.launch").launch_default()
+	end
 	return require("dap-ui.launch").run(target)
 end
 

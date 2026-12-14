@@ -112,6 +112,7 @@ for _, spec in ipairs({
 	"spec_ui_prompt",
 	"spec_ui_launch",
 	"spec_compound",
+	"spec_distro",
 	"spec_example_kind",
 	"spec_ui_boundary",
 	"spec_multi",

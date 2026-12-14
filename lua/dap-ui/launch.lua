@@ -293,6 +293,15 @@ function M.pick_compound(opts)
 	end)
 end
 
+--- 无参启动：优先"文件类型绑定的配置"，没有就让用户选。
+function M.launch_default()
+	local config = require("dap-core").default_configuration()
+	if config then
+		return M.run(config.name)
+	end
+	return M.pick_and_run()
+end
+
 --- 选配置 → 编辑（可选：保存后立即启动）。
 function M.pick_and_edit(opts)
 	opts = opts or {}

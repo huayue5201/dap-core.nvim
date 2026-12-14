@@ -228,6 +228,7 @@ end)
 | `dap-core.schema`：adapter 字段契约（校验/默认值/表单字段） | 可用 |
 | launch 表单 + 缺值 `${input:}` 追问 | 可用 |
 | compounds：启动（多会话成组）+ UI 入口 | 可用 |
+| launch.json 自动发现 + 文件类型绑定 + `prepare` 钩子 | 可用 |
 | `config.schema`：字段契约作为数据暴露给 AI | 可用 |
 | adapter 字段契约（`configurationAttributes`）校验 + 表单字段 | 可用 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
@@ -289,6 +290,8 @@ implementation specific"）。事实标准是 VS Code 的 `launch.json` + 变量
 ```lua
 -- 1) 读 .vscode/launch.json（jsonc：注释、尾逗号），注册进 core
 require("dap-ext.launchjson").load(require("dap-core"), ".vscode/launch.json")
+-- 或者自动发现：从 cwd 往上找，越出 .git 就停（不跨项目误读）
+require("dap-ext.launchjson").load_discovered(require("dap-core"))
 -- → { added = 3, inputs = 1, compounds = {...}, failed = {...} }
 local res = require("dap-ext.launchjson").launch_compound(core, data, "both")
 -- → { compound="both", sessions={"…"}, failed={} }；数据参数只为兼容，实际走 core 意图
@@ -332,6 +335,32 @@ core.inputs()  -- [{ id="target", description="脚本路径", missing=true }, ..
 
 `launch.json` 的 `inputs` 条目经 `config.add_input` 登记（有 `default` 的顺带填值），
 所以"定义了但没填"在 `snapshot().inputs` 里一眼可见。
+
+### 文件类型绑定与发行版助手
+
+```lua
+core.apply({ type = "config.set_filetype", filetype = "python", name = "py 调试" })
+core.default_configuration()      -- 按当前 buffer 的 filetype 取默认配置
+require("dap-ui").launch()        -- 无参 = 用默认配置（没有就让用户选）
+```
+
+adapter 描述符多了一个 `prepare(config, ctx) -> config` 钩子，给"发行版"用：
+
+```lua
+core.register_adapter({
+  type = "python",
+  prepare = function(config)      -- 在 schema 校验之前跑
+    config.transport = { kind = "stdio", command = venv_python, args = { "-m", "debugpy.adapter" } }
+    return config
+  end,
+  schema = { launch = { required = { "program" }, ... } },
+})
+```
+
+为什么是钩子而不是配置项：venv 决定的是**用哪个解释器跑 adapter**，属于 transport，
+不是 launch 参数；把它塞进 launch 参数就是 `dap-python` 那种"拼字符串"的做法。
+`prepare` 抛错 → `adapter_prepare_failed`，不静默降级。
+完整的参考实现在 `examples/pytools/`（venv 探测 + 当前文件配置 + filetype 绑定 + 自动读 launch.json）。
 
 ### compounds（同时启动多条配置）
 

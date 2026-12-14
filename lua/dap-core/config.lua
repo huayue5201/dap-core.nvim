@@ -157,7 +157,7 @@ Store.__index = Store
 ---@param opts { configurations:table[]?, inputs:table? }
 function M.store(opts)
 	opts = opts or {}
-	local self = setmetatable({ _list = {}, inputs = {}, defs = {}, compounds = {} }, Store)
+	local self = setmetatable({ _list = {}, inputs = {}, defs = {}, compounds = {}, filetypes = {} }, Store)
 	-- inputs 里既可能是"定义"（{type=..., default=...} / launch.json 的条目），
 	-- 也可能是"已填的值"。定义进 defs（供 UI 追问），值进 inputs（供 ${input:}）。
 	for name, input in pairs(opts.inputs or {}) do
@@ -312,6 +312,35 @@ function Store:compound_list()
 		return a.name < b.name
 	end)
 	return out
+end
+
+--- 文件类型 → 配置名（"这个后缀默认用哪条配置"）。
+function Store:set_filetype(filetype, name)
+	if type(filetype) ~= "string" or filetype == "" then
+		return nil, Err.new("invalid_filetype", "filetype is required")
+	end
+	if name == nil or name == "" then
+		self.filetypes[filetype] = nil
+		return true
+	end
+	if not self:get(name) then
+		return nil,
+			Err.new("unknown_configuration", "no configuration named " .. tostring(name), {
+				name = name,
+				known = self:names(),
+			})
+	end
+	self.filetypes[filetype] = name
+	return true
+end
+
+---@return table|nil configuration
+function Store:configuration_for(filetype)
+	local name = self.filetypes[filetype]
+	if not name then
+		return nil
+	end
+	return self:get(name)
 end
 
 function Store:names()

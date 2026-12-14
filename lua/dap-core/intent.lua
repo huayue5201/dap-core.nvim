@@ -33,6 +33,7 @@ local REQUIRED = {
 	["config.add_input"] = { "input" },
 	["config.add_compound"] = { "compound" },
 	["config.schema"] = { "adapter_type" },
+	["config.set_filetype"] = { "filetype" },
 	["session.launch_compound"] = { "name" },
 }
 
@@ -337,6 +338,13 @@ function M.apply(ctx, intent)
 		end
 		ctx.bus:emit("config.input_defined", { name = def.id })
 		return { input = def }
+	elseif intent.type == "config.set_filetype" then
+		local ok, err = ctx.configs:set_filetype(intent.filetype, intent.name)
+		if not ok then
+			return nil, err
+		end
+		ctx.bus:emit("config.filetype", { filetype = intent.filetype, name = intent.name })
+		return { filetype = intent.filetype, name = intent.name }
 	elseif intent.type == "config.add_compound" then
 		local compound, err = ctx.configs:add_compound(intent.compound)
 		if not compound then

@@ -32,8 +32,9 @@ local function validate(def)
 	if type(def) ~= "table" or type(def.type) ~= "string" or def.type == "" then
 		return nil, Err.new("invalid_adapter", "adapter.type is required")
 	end
-	if def.transport == nil and def.command == nil then
-		return nil, Err.new("invalid_adapter", "adapter needs transport or command", { type = def.type })
+	-- prepare 可以先不写 command/transport：它自己会在 prepare 里拼出来
+	if def.transport == nil and def.command == nil and type(def.prepare) ~= "function" then
+		return nil, Err.new("invalid_adapter", "adapter needs transport, command or prepare", { type = def.type })
 	end
 	return true
 end
@@ -97,6 +98,11 @@ function M.strip(config)
 	return out
 end
 
+--- 描述符字段：
+---   type / aliases / command / args / transport / default_request / schema
+---   prepare(config, ctx) -> config?   发行版助手（venv 探测、推断 program、拼 transport）
+---   schema = { launch = <configurationAttributes>, attach = ... }
+---
 --- 把一个 configuration 解析成 Session:start 能吃的 spec。
 ---@param type_name string
 ---@param config table?  configuration（可含 ${...}）
@@ -112,6 +118,18 @@ function M.resolve(type_name, config, ctx)
 			})
 	end
 	config = util.copy(config or {})
+
+	-- prepare 钩子：发行版助手（venv 探测、按 buffer 推断 program、拼 transport）在这里改配置。
+	-- 放在 schema 校验之前，这样它补出来的字段也受校验；返回值可以是一张新表。
+	if type(def.prepare) == "function" then
+		local ok, res = pcall(def.prepare, config, ctx)
+		if not ok then
+			return nil, Err.new("adapter_prepare_failed", tostring(res), { type = def.type, name = config.name })
+		end
+		if type(res) == "table" then
+			config = res
+		end
+	end
 
 	local transport = config.transport or def.transport
 	if transport == nil then

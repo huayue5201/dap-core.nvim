@@ -125,6 +125,81 @@ function M.load(core, path, opts)
 	return report
 end
 
+--- 候选路径（相对 workspace）：VS Code 的 .vscode/launch.json 优先，其次项目根。
+M.CANDIDATES = { ".vscode/launch.json", "launch.json" }
+
+local function exists(path)
+	local fh = io.open(path, "r")
+	if fh then
+		fh:close()
+		return true
+	end
+	return false
+end
+
+local function join(dir, rel)
+	if dir == "" or dir == "/" then
+		return "/" .. rel
+	end
+	return dir .. "/" .. rel
+end
+
+--- 从 dir 往上找 launch.json（不越过含 .git 的目录，或 opts.stop 说停的地方）。
+---@param opts { dir:string?, stop:fun(dir:string):boolean?, exists:fun(path:string):boolean? }?
+---@return string|nil path
+function M.discover(opts)
+	opts = opts or {}
+	local is_file = opts.exists or exists
+	local dir = opts.dir
+	if dir == nil then
+		if vim and vim.fn then
+			dir = vim.fn.getcwd()
+		else
+			dir = "."
+		end
+	end
+	dir = (dir:gsub("/+$", ""))
+	if dir == "" then
+		dir = "/"
+	end
+	local stop = opts.stop or function(d)
+		return is_file(d .. "/.git") or is_file(d .. "/.git/HEAD")
+	end
+	for _ = 1, 40 do
+		for _, rel in ipairs(M.CANDIDATES) do
+			local path = join(dir, rel)
+			if is_file(path) then
+				return path
+			end
+		end
+		if stop(dir) then
+			return nil
+		end
+		local parent = dir:match("^(.*)/[^/]+$")
+		if parent == nil or parent == dir then
+			return nil
+		end
+		dir = parent == "" and "/" or parent
+	end
+	return nil
+end
+
+--- 自动发现 + 加载（找不到就返回 nil，不报错——这是"有就用"）。
+---@param core table
+---@param opts { dir:string?, stop:fun(dir:string):boolean?, exists:fun(path:string):boolean?, read:fun(path:string):string? }?
+function M.load_discovered(core, opts)
+	opts = opts or {}
+	local path = M.discover(opts)
+	if not path then
+		return nil
+	end
+	local report, err = M.load(core, path, { read = opts.read })
+	if not report then
+		return nil, err
+	end
+	return report, nil, path
+end
+
 --- 当前会话里可用的 compound（名字 → 成员列表）。
 function M.compounds(data)
 	local out = {}

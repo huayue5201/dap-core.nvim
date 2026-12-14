@@ -134,3 +134,71 @@ describe("dap-ext.launchjson.load / register", function()
 		assert_eq("unknown_compound", err.code)
 	end)
 end)
+
+describe("launchjson.discover", function()
+	local tmp = os.getenv("TMPDIR") or "/tmp"
+	local function mkdir(path)
+		os.execute("mkdir -p '" .. path .. "'")
+		return path
+	end
+	local function write(path, text)
+		local dir = path:match("^(.*)/[^/]+$")
+		if dir then
+			os.execute("mkdir -p '" .. dir .. "'")
+		end
+		local fh = assert(io.open(path, "w"))
+		fh:write(text)
+		fh:close()
+	end
+	local base = mkdir(tmp .. "/dapcore-discover-" .. tostring(os.time()) .. "-" .. tostring(math.random(1, 100000)))
+
+	it("从子目录往上找到 .vscode/launch.json", function()
+		local root = mkdir(base .. "/proj")
+		write(root .. "/.vscode/launch.json", "{}")
+		local deep = mkdir(root .. "/src/pkg")
+		assert_eq(root .. "/.vscode/launch.json", launchjson.discover({ dir = deep }))
+	end)
+
+	it("不在 .git 之上继续往上爬（避免跨项目误读）", function()
+		local root = mkdir(base .. "/with-git")
+		write(root .. "/.git/HEAD", "ref: refs/heads/main")
+		write(base .. "/.vscode/launch.json", "{}") -- 上层有，但越界了
+		local deep = mkdir(root .. "/a/b")
+		assert_eq(nil, launchjson.discover({ dir = deep }))
+	end)
+
+	it("就近优先", function()
+		local root = mkdir(base .. "/near")
+		write(root .. "/.vscode/launch.json", "{}")
+		local sub = mkdir(root .. "/app")
+		write(sub .. "/.vscode/launch.json", "{}")
+		assert_eq(sub .. "/.vscode/launch.json", launchjson.discover({ dir = sub .. "/x" }))
+	end)
+
+	it("load_discovered 一步读进来，找不到就返回 nil", function()
+		local root = mkdir(base .. "/auto")
+		write(
+			root .. "/.vscode/launch.json",
+			'{\n  // 注释\n  "configurations": [ { "name": "a", "type": "t", "request": "launch", } ],\n}'
+		)
+		local added = {}
+		local core = {
+			apply = function(intent)
+				if intent.type == "config.add" then
+					table.insert(added, intent.config.name)
+				end
+				return {}
+			end,
+		}
+		local report, err, path = launchjson.load_discovered(core, { dir = root .. "/src" })
+		assert_eq(nil, err)
+		assert_eq(root .. "/.vscode/launch.json", path)
+		assert_eq(1, report.added)
+		assert_eq("a", added[1])
+
+		local empty = mkdir(base .. "/empty/proj")
+		write(empty .. "/.git", "gitdir: x") -- 立刻停
+		local none = launchjson.load_discovered(core, { dir = empty })
+		assert_eq(nil, none)
+	end)
+end)
