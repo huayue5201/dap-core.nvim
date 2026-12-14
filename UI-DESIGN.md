@@ -200,6 +200,8 @@ core.setup({ env = {
 4. ~~signs（extmark sign + 同行合并 + 状态符号）~~（已完成；行漂移对账待做）
 5. ~~停住行高亮（stopped → query stack_trace → extmark）~~（已完成；跳转可选）
 6. ~~stopped 面板（线程 → 栈帧 → 作用域 → 变量，单窗口 + winbar section）~~（已完成：`lua/dap-ui/panel/{init,model,view,tree}.lua`）
+7a. ~~hover 求值（光标词/选区 → evaluate → 浮窗）~~（已完成：`lua/dap-ui/hover.lua`）
+7b. ~~行内值（当前帧 Locals 贴到声明行，resume 清空）~~（已完成：`lua/dap-ui/inline.lua`）
 7. ~~breakpoints 列表 section（含 condition/hit/log 标记，`<CR>` toggle）~~（已完成；编辑条件待做）
 8. 之后才是线程 / 输出 / REPL / hover / inline values / AI 视图
 

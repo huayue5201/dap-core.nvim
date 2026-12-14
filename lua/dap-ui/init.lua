@@ -10,17 +10,23 @@ local core = require("dap-core")
 local render = require("dap-ui.render")
 local signs = require("dap-ui.signs")
 local stopped = require("dap-ui.stopped")
+local inline = require("dap-ui.inline")
+local hover = require("dap-ui.hover")
 
 local M = {}
 
 M.render = render
 M.signs = signs
 M.stopped = stopped
+M.inline = inline
+M.hover_ = hover
 
 local cfg = {
 	core = nil,
 	signs = { enabled = true, load_buffers = false },
 	stopped = { enabled = true, jump = false },
+	inline = { enabled = true, scope = "loc", max = 20, count = 100 },
+	hover = { enabled = true, on_cursor_hold = false },
 	statusline = true,
 }
 
@@ -102,6 +108,9 @@ local function subscribe()
 		if cfg.stopped.enabled then
 			stopped.on_stopped(c, payload, cfg.stopped)
 		end
+		if cfg.inline.enabled then
+			inline.on_stopped(c, payload, cfg.inline)
+		end
 		if panel then
 			panel.on_event("session.stopped", payload)
 		end
@@ -117,8 +126,10 @@ local function subscribe()
 		on(ev, function(payload)
 			if ev == "session.continued" or ev == "session.exited" then
 				stopped.clear()
+				inline.clear()
 			elseif ev == "session.terminated" or ev == "session.closed" then
 				stopped.clear()
+				inline.clear()
 				M.refresh()
 			end
 			if panel then
@@ -131,6 +142,14 @@ end
 local function autocmds()
 	augroup = vim.api.nvim_create_augroup("DapCoreUI", { clear = true })
 	-- 打开新文件后把该文件的断点补上（默认不为断点主动 bufload）
+	if cfg.hover.on_cursor_hold then
+		vim.api.nvim_create_autocmd("CursorHold", {
+			group = augroup,
+			callback = function()
+				M.hover()
+			end,
+		})
+	end
 	vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWritePost" }, {
 		group = augroup,
 		callback = function()
@@ -165,6 +184,7 @@ function M.disable()
 	end
 	signs.clear()
 	stopped.clear()
+	inline.clear()
 	return true
 end
 
@@ -194,6 +214,17 @@ function M.setup(opts)
 	if opts.statusline ~= nil then
 		cfg.statusline = opts.statusline
 	end
+	if opts.inline then
+		for k, v in pairs(opts.inline) do
+			cfg.inline[k] = v
+		end
+	end
+	if opts.hover then
+		for k, v in pairs(opts.hover) do
+			cfg.hover[k] = v
+		end
+	end
+	vim.api.nvim_set_hl(0, "DapCoreUIInline", { link = "Comment", default = true })
 	signs.setup(cfg.signs)
 
 	if opts.panel ~= false then
@@ -204,6 +235,11 @@ function M.setup(opts)
 		M.enable()
 	end
 	return M
+end
+
+--- 求值光标下的表达式（只读：不改变任何 core 状态）。
+function M.hover(expression)
+	return hover.hover({ core = ui_core(), expression = expression, enabled = cfg.hover.enabled })
 end
 
 --- 注册命令，方便手动开关（不在 setup 里自动建，避免和用户命令撞名）。
@@ -230,13 +266,15 @@ function M.commands()
 			if panel then
 				panel.toggle()
 			end
+		elseif sub == "hover" then
+			M.hover()
 		else
 			vim.notify("dap-ui: unknown subcommand " .. sub, vim.log.levels.WARN)
 		end
 	end, {
 		nargs = "?",
 		complete = function()
-			return { "enable", "disable", "toggle", "refresh", "open", "close", "panel" }
+			return { "enable", "disable", "toggle", "refresh", "open", "close", "panel", "hover" }
 		end,
 		desc = "dap-ui: toggle/refresh/open the debug panel",
 	})

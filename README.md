@@ -234,10 +234,12 @@ require("dap-ui").setup({
 	stopped = { enabled = true, jump = false },        -- jump: 停住时直接跳过去（默认不抢焦点）
 	statusline = true,
 	panel = { width = 60, auto_open = true, jump_to_frame = true },
+	inline = { enabled = true, scope = "loc", max = 20 }, -- 停住时在源码里贴 `name = value`
+	hover = { enabled = true, on_cursor_hold = false }, -- CursorHold 自动求值（默认关，省 adapter 往返）
 })
 vim.opt.statusline:append("%{v:lua.require'dap-ui'.status()}")
 
-require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel
+require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel|hover
 ```
 
 符号：`●` verified、`◐` pending、`✕` rejected、`!` error、`⊘` unsupported、`○` disabled；
@@ -247,6 +249,13 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 `栈` 里是线程 → 栈帧 → 作用域 → 变量，变量按需查询（展开才 `variables`，不预取整棵树）；
 `<CR>`/`o` 展开或选中、`<Tab>` 切 section、`r` 重新求值、`q` 关面板。
 跳帧默认把光标挪到源码窗口但焦点留在面板（`jump_to_frame = false` 可关）。
+
+行内值：停住时取当前帧的 `Locals` 作用域，把变量贴到它在这个 buffer 里第一次出现的行
+（找不到就贴停住行），resume 即清空。不预取、不缓存，只查一次。
+
+悬停求值：`:DapCoreUI hover`（或 `require("dap-ui").hover()`）把光标下的词/可视选区
+交给 `evaluate`，结果进浮窗；`hover.on_cursor_hold = true` 可绑到 CursorHold。
+自己映射的话：`vim.keymap.set("n", "K", function() require("dap-ui").hover() end)`。
 
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。
 阶段三：AI 拿到的是同一份 `snapshot()`，它能做的操作正好是 `apply()` 的意图集合——

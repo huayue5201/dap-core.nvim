@@ -1,0 +1,166 @@
+-- dap-ui/hover.lua
+-- 悬停求值：光标下的标识符（或可视选区）交给 adapter 的 evaluate，结果放浮窗。
+--
+-- 纪律：只在 stopped 时工作；不缓存结果；失败只在浮窗里显示错误，不打扰用户。
+-- 纯函数部分（M.expression_from / M.lines）不碰窗口，可直接单测。
+
+local M = {}
+
+--- 一行文本里，光标列所在的"词"（用 vim 的 keyword 规则，不依赖 treesitter）。
+---@return string?
+function M.word_at(line, col)
+	if type(line) ~= "string" then
+		return nil
+	end
+	-- col 是 0-based 字节列
+	if col < 0 or col > #line then
+		return nil
+	end
+	local function is_kw(c)
+		return c ~= "" and c:match("[%w_%.\192-\255]") ~= nil
+	end
+	local s, e = col, col
+	-- col 处的字符属于词才算（光标在词尾也认）
+	if not is_kw(line:sub(col + 1, col + 1)) then
+		if col > 0 and is_kw(line:sub(col, col)) then
+			s = col - 1
+			e = col - 1
+		else
+			return nil
+		end
+	end
+	while s > 0 and is_kw(line:sub(s, s)) do
+		s = s - 1
+	end
+	while e < #line - 1 and is_kw(line:sub(e + 2, e + 2)) do
+		e = e + 1
+	end
+	local text = line:sub(s + 1, e + 1)
+	if text == "" or not text:match("[%a_]") then
+		return nil
+	end
+	return text
+end
+
+--- 当前缓冲区 + 光标/选区 → 表达式。
+--- 可视模式下用选区原文；否则用光标下的词。
+---@return string?
+function M.expression_from(bufnr, winid)
+	winid = winid or vim.api.nvim_get_current_win()
+	bufnr = bufnr or vim.api.nvim_win_get_buf(winid)
+	local mode = vim.fn.mode()
+	if mode == "v" or mode == "V" or mode == "\22" then
+		local a = vim.api.nvim_buf_get_mark(bufnr, "<")
+		local b = vim.api.nvim_buf_get_mark(bufnr, ">")
+		local srow, scol = math.min(a[1], b[1]), math.min(a[2], b[2])
+		local erow, ecol = math.max(a[1], b[1]), math.max(a[2], b[2])
+		local ok, text = pcall(vim.api.nvim_buf_get_text, bufnr, srow - 1, scol, erow - 1, ecol + 1, {})
+		if ok and text then
+			local expr = table.concat(text, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+			if expr ~= "" then
+				return expr
+			end
+		end
+	end
+	local row, col = unpack(vim.api.nvim_win_get_cursor(winid))
+	local line = vim.api.nvim_buf_get_lines(bufnr, row - 1, row, false)[1]
+	return M.word_at(line, col)
+end
+
+--- 纯函数：evaluate 的结果 → 浮窗行。
+---@return string[]
+function M.lines(expression, err, body)
+	local out = {}
+	if expression and expression ~= "" then
+		out[#out + 1] = expression
+	end
+	if err then
+		local msg = type(err) == "table" and (err.message or err.kind or vim.inspect(err)) or tostring(err)
+		out[#out + 1] = "✕ " .. tostring(msg):gsub("\r?\n.*", "…")
+		return out
+	end
+	local value = body and body.result
+	if value == nil or value == "" then
+		value = "<unavailable>"
+	end
+	local text = tostring(value):gsub("\r?\n", " ↵ ")
+	if #text > 400 then
+		text = text:sub(1, 400) .. "…"
+	end
+	out[#out + 1] = text
+	if body and body.type and body.type ~= "" and not text:find(body.type, 1, true) then
+		out[#out + 1] = "type: " .. body.type
+	end
+	return out
+end
+
+local function frame_id(core, cb)
+	local ok, snap = pcall(core.snapshot)
+	if not ok or not snap then
+		cb(nil)
+		return
+	end
+	local stopped = snap.stopped
+	if not stopped or not stopped.thread_id then
+		cb(nil)
+		return
+	end
+	core.query("stack_trace", { thread_id = stopped.thread_id, levels = 1 }, function(err, frames)
+		if err or type(frames) ~= "table" or not frames[1] then
+			cb(nil)
+			return
+		end
+		cb(frames[1].id)
+	end)
+end
+
+--- 求值光标下的表达式，结果放进浮窗。
+---@param opts { core:table, expression:string?, enabled:boolean? }
+---@return boolean
+function M.hover(opts)
+	opts = opts or {}
+	local core = opts.core
+	if not core then
+		return false
+	end
+	if opts.enabled == false then
+		return false
+	end
+	if vim.in_fast_event() then
+		vim.schedule(function()
+			M.hover(opts)
+		end)
+		return true
+	end
+	local ok, snap = pcall(core.snapshot)
+	if not ok or not snap or not snap.stopped then
+		return false
+	end
+	local expr = opts.expression
+	if not expr or expr == "" then
+		expr = M.expression_from()
+	end
+	if not expr then
+		vim.notify("dap-ui: 光标下没有可求值的表达式", vim.log.levels.INFO)
+		return false
+	end
+
+	frame_id(core, function(fid)
+		core.query("evaluate", { expression = expr, frame_id = fid, context = "hover" }, function(err, body)
+			local lines = M.lines(expr, err, body)
+			vim.schedule(function()
+				local width = 0
+				for _, l in ipairs(lines) do
+					width = math.max(width, vim.fn.strdisplaywidth(l))
+				end
+				vim.lsp.util.open_floating_preview(lines, "plaintext", {
+					border = "rounded",
+					max_width = math.max(20, math.min(width + 2, 100)),
+				})
+			end)
+		end)
+	end)
+	return true
+end
+
+return M
