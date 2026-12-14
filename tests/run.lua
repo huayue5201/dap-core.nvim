@@ -110,6 +110,7 @@ for _, spec in ipairs({
 	"spec_ui_hover",
 	"spec_ui_console",
 	"spec_ui_prompt",
+	"spec_example_kind",
 	"spec_ui_boundary",
 	"spec_multi",
 }) do

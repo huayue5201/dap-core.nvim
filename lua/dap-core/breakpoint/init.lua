@@ -41,7 +41,7 @@ function M.new(opts)
 		bus = opts.bus,
 		env = opts.env,
 	})
-	return { registry = registry, store = store, sync = sync }
+	return { registry = registry, store = store, sync = sync, persist = M.persist }
 end
 
 return M

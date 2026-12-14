@@ -103,11 +103,12 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `configurations()` | 配置列表（给 UI 做 picker；core 自己从不弹窗） |
 | `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来） |
 | `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
-| `register_breakpoint_kind(desc)` | 扩展点 |
+| `register_breakpoint_kind(desc)` | 扩展点：新增一种断点类型只需注册描述符（可运行的例子见 `examples/assert-kind/`） |
 | `save_breakpoints(path?)` / `load_breakpoints(path?)` | 断点落盘（`setup{ breakpoint_file = path }` 则自动读、变更自动写） |
 
 意图：`breakpoint.add/add_at/toggle_at/remove/patch/set_enabled/toggle/clear/import`、
 `session.start/launch/stop/restart/request/focus`、`config.add/remove/set_input`。
+`breakpoint.patch` 额外接受 `unset = {"condition"}`：清空字段必须显式声明（`nil` 与“没提这个 key”同义）。
 会话类意图都接受 `session_id`；不传即"活跃会话"。`session.launch` 在活跃会话仍活着时
 会自动新开一个（py + go 可同时调）。
 
