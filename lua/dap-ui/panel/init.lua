@@ -840,7 +840,32 @@ function M.data_breakpoint(row)
 end
 
 --- 把一次查询的结果倒进 console section（错误也进去，不弹窗）。
+-- 查询命令 → 能力字段：adapter 没声明就别发（有些 adapter 收到不认识的请求会直接退出）
+local QUERY_CAPABILITY = {
+	disassemble = "supportsDisassembleRequest",
+	read_memory = "supportsReadMemoryRequest",
+	write_memory = "supportsWriteMemoryRequest",
+	goto_targets = "supportsGotoTargetsRequest",
+	step_in_targets = "supportsStepInTargetsRequest",
+	exception_info = "supportsExceptionInfoRequest",
+	completions = "supportsCompletionsRequest",
+}
+
+local function capability_missing(snap, field)
+	if not snap or not snap.capabilities_known then
+		return false
+	end
+	return (snap.capabilities or {})[field] ~= true
+end
+
 local function dump(name, args, label)
+	local field = QUERY_CAPABILITY[name]
+	if field and capability_missing(ui_core().snapshot(), field) then
+		M.show_console()
+		model:console_append(label .. " ✕ adapter 不支持 " .. name, "error")
+		redraw()
+		return
+	end
 	ui_core().query(name, args, function(err, body)
 		M.show_console()
 		if err then

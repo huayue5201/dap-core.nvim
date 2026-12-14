@@ -43,6 +43,9 @@ function M.list(opts, cb)
 	if not snap.stopped then
 		return cb({ code = "not_stopped", message = "session is not stopped" }, {})
 	end
+	if snap.capabilities_known and (snap.capabilities or {}).supportsStepInTargetsRequest ~= true then
+		return cb({ code = "unsupported", message = "adapter does not support stepInTargets" }, {})
+	end
 	local function fetch(frame_id)
 		if not frame_id then
 			return cb({ code = "no_frame", message = "no frame for stepInTargets" }, {})
