@@ -27,6 +27,25 @@ local TITLES = {
 	console = "输出",
 }
 
+local function title_of(name)
+	local sections = require("dap-ui.panel.sections")
+	return sections.title(name) or TITLES[name] or name
+end
+
+--- 供 dap-ui.register_section 调用：把 section 挂到某个窗口组里。
+function M.add_section(group, name)
+	group = group or "right"
+	if not M.GROUPS[group] then
+		group = "right"
+	end
+	for _, s in ipairs(M.GROUPS[group]) do
+		if s == name then
+			return
+		end
+	end
+	table.insert(M.GROUPS[group], name)
+end
+
 local state = {
 	open = false,
 	views = {}, -- name -> View
@@ -214,9 +233,9 @@ local function winbar(name)
 		local parts = {}
 		for _, s in ipairs(M.GROUPS[name]) do
 			if s == state.sections[name] then
-				table.insert(parts, "%#DapCoreWinbarActive# " .. TITLES[s] .. " %*")
+				table.insert(parts, "%#DapCoreWinbarActive# " .. title_of(s) .. " %*")
 			else
-				table.insert(parts, "%#DapCoreWinbar# " .. TITLES[s] .. " %*")
+				table.insert(parts, "%#DapCoreWinbar# " .. title_of(s) .. " %*")
 			end
 		end
 		return table.concat(parts)

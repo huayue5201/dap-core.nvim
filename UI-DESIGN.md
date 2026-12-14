@@ -333,3 +333,33 @@ AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply
   "改"是"删旧 + 加新"（core 没有 rename 意图，也不该有：改名字就是换一条表达式）。
 - 全局键位在 `dap-ui/keymaps.lua`，**只有调用 `require("dap-ui").keymaps()` 才注册**。
   每个动作都是"读 snapshot → 发意图"，所以测试不需要模拟按键（直接调 `keymaps.actions.*`）。
+
+## 12. 扩展点（第三方 section 与流窗口）
+
+原则：core 提供基础设施，第三方插件做内容。URL 三级接口：
+
+| 想做的事 | 用什么 | 会不会改核心 |
+|---|---|---|
+| 加一个面板 section（寄存器、内存、外设…） | `dap-ui.register_section(def)` | 否 |
+| 把任意文本流（RTT、反汇编）放进窗口 | `dap-ui.open_stream` / `dap-ui.streams.append` | 否 |
+| 发任意 DAP 请求（writeMemory、disassemble） | `core.query(name, args, cb)` 透传 | 否 |
+| 收 adapter 的私有事件 | `core.on("session.event.<name>", fn)` | 否 |
+| 注册新传输方式 | `core.register_transport(kind, factory)` | 否 |
+| 注册新断点类型 | `core.register_breakpoint_kind(name, desc)` | 否 |
+
+`register_section(def)` 的 def：
+- `name`（必需，唯一）、`title`、`group`（`"left"|"right"|"bottom"`，默认 `right`）
+- `rows(st, snap) -> { { id, kind, text, hl?, depth?, node? } }` —— 纯函数，不碰窗口
+- `on_select(row, ctx)` / `keys = { lhs = function(row, ctx) end }` —— ctx 里有 `core/model/panel/view`
+
+渲染路径：`panel` 把 section 加进动态 `SECTIONS`（内置 + 注册表），`panel/split` 把它挂进对应
+`GROUPS[group]`。面板仍然只认"行"（id/kind/text），不认是谁注册的。
+
+流窗口（`dap-ui/stream.lua`）的约束：
+- 追加是**批量**的：`append` 只入队 + 一次 `vim.schedule`，`flush` 用一次
+  `nvim_buf_set_lines(buf, -1, -1, false, pending)` 落盘并裁到 `max_lines`（默认 2000）
+- 在 socket 回调（fast event context）里调用是安全的：窗口不存在时 `append` 自己转到主循环再开
+- 不持会话状态、不做语义解析：给什么文本显示什么文本
+
+`examples/embedded` 是这三条接口的验收示例：假 probe-rs adapter 发 `probe-rs-rtt-data` 事件、
+支持 `readMemory`/`writeMemory`，示例插件一行 core 不改就出现了 RTT 窗口和内存 section。

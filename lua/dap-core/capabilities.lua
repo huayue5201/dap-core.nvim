@@ -32,6 +32,7 @@ local ALIAS = {
 	source_map = "supportsSourceMap",
 	disassemble = "supportsDisassembleRequest",
 	read_memory = "supportsReadMemoryRequest",
+	write_memory = "supportsWriteMemoryRequest",
 	exception_info = "supportsExceptionInfoRequest",
 	breakpoint_locations = "supportsBreakpointLocationsRequest",
 	evaluate_for_hovers = "supportsEvaluateForHovers",

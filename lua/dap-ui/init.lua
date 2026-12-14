@@ -103,6 +103,36 @@ function M.read_memory(reference, offset, count)
 	return panel and panel.read_memory(reference, offset, count)
 end
 
+--- 扩展点：给面板注册一个 section（第三方插件用，详见 dap-ui/panel/sections.lua）。
+---@param def { name:string, title:string?, group:"left"|"right"|"bottom"?, rows:fun(st:table, snap:table):table[], on_select:fun(row:table, ctx:table)?, keys:table? }
+function M.register_section(def)
+	return require("dap-ui.panel").register_section(def)
+end
+
+--- 命名只读流窗口（RTT / 日志 / 反汇编输出都往这里灌）。
+M.streams = require("dap-ui.stream")
+
+function M.open_stream(name, opts)
+	return M.streams.open(name, opts)
+end
+
+function M.close_stream(name)
+	return M.streams.close(name)
+end
+
+--- 线日志窗口 / 持久 REPL 缓冲区。
+function M.log_window(opts)
+	return require("dap-ui.logview").toggle(opts)
+end
+
+function M.repl_buffer(opts)
+	return require("dap-ui.repl").toggle(opts)
+end
+
+function M.launch_last()
+	return M.launch_.launch_last()
+end
+
 --- 打开面板并看模块列表（mode = "modules" | "sources"）。
 function M.show_modules(mode)
 	local p = panel
@@ -467,6 +497,22 @@ function M.commands()
 			if panel then
 				panel.prompt_repl()
 			end
+		elseif sub == "repl-buf" then
+			M.repl_buffer()
+		elseif sub == "log" then
+			M.log_window()
+		elseif sub == "goto-line" then
+			local line = tonumber(args.fargs[2]) or vim.api.nvim_win_get_cursor(0)[1]
+			require("dap-core").apply({ type = "session.goto", line = line, path = vim.api.nvim_buf_get_name(0) })
+		elseif sub == "launch-last" then
+			M.launch_last()
+		elseif sub == "stream" then
+			local name = args.fargs[2]
+			if name then
+				M.open_stream(name, { title = "流 " .. name })
+			else
+				vim.notify("dap-ui: 流名字列表: " .. table.concat(M.streams.list(), ", "), vim.log.levels.INFO)
+			end
 		else
 			vim.notify("dap-ui: unknown subcommand " .. sub, vim.log.levels.WARN)
 		end
@@ -475,6 +521,11 @@ function M.commands()
 		complete = function()
 			return {
 				"enable",
+				"repl-buf",
+				"log",
+				"goto-line",
+				"launch-last",
+				"stream",
 				"disable",
 				"toggle",
 				"refresh",

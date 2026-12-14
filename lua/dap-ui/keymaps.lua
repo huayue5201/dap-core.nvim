@@ -17,6 +17,8 @@ local function notify_err(err)
 	end
 end
 
+local jump_breakpoint
+
 --- 动作表：name -> fun()。测试可以单独调，不必模拟按键。
 M.actions = {
 	continue_or_launch = function()
@@ -78,7 +80,99 @@ M.actions = {
 	evaluate = function()
 		return require("dap-ui").hover()
 	end,
+	--- 让执行指针跳到当前行（gotoTargets + goto）
+	goto_current_line = function()
+		local c = core()
+		local snap = c.snapshot()
+		if not (snap and snap.stopped) then
+			return notify_err({ message = "没有停住的会话，无法跳转执行位置" })
+		end
+		local name = vim.api.nvim_buf_get_name(0)
+		local line = vim.api.nvim_win_get_cursor(0)[1]
+		local _, err = c.apply({ type = "session.goto", line = line, path = name ~= "" and name or nil })
+		return notify_err(err)
+	end,
+	--- 跨文件跳断点：]B 下一个，[B 上一个（按路径、行号排序，末尾循环）
+	next_breakpoint = function()
+		return jump_breakpoint(1)
+	end,
+	prev_breakpoint = function()
+		return jump_breakpoint(-1)
+	end,
+	launch_last = function()
+		return require("dap-ui.launch").launch_last()
+	end,
+	toggle_log = function()
+		require("dap-ui.logview").toggle()
+	end,
+	toggle_repl_buffer = function()
+		require("dap-ui.repl").toggle()
+	end,
 }
+
+jump_breakpoint = function(delta)
+	local c = core()
+	local snap = c.snapshot()
+	local list = {}
+	for _, bp in ipairs(snap and snap.breakpoints and snap.breakpoints.list or {}) do
+		local p = bp.payload or {}
+		local path = p.source and p.source.path
+		if bp.enabled ~= false and path and type(p.line) == "number" then
+			list[#list + 1] = { path = path, line = p.line }
+		end
+	end
+	if #list == 0 then
+		return notify_err({ message = "没有断点" })
+	end
+	table.sort(list, function(a, b)
+		if a.path ~= b.path then
+			return a.path < b.path
+		end
+		return a.line < b.line
+	end)
+	local cur_path = vim.api.nvim_buf_get_name(0)
+	local cur_line = vim.api.nvim_win_get_cursor(0)[1]
+	-- 找当前所在位置：同文件里 >= cur_line 的第一个；找不到就按顺序循环
+	local idx = nil
+	for i, b in ipairs(list) do
+		if b.path == cur_path and b.line == cur_line then
+			idx = i
+			break
+		end
+	end
+	local target
+	if idx then
+		target = list[((idx - 1 + delta) % #list) + 1]
+	else
+		-- 从当前光标位置出发：下一个是严格大于当前行/路径的
+		local best
+		for _, b in ipairs(list) do
+			local after = (b.path > cur_path) or (b.path == cur_path and b.line > cur_line)
+			local before = (b.path < cur_path) or (b.path == cur_path and b.line < cur_line)
+			if delta > 0 and after then
+				best = b
+				break
+			elseif delta < 0 and before then
+				best = b
+			end
+		end
+		if best then
+			target = best
+		else
+			-- wrap
+			target = delta > 0 and list[1] or list[#list]
+		end
+	end
+	if not target then
+		return
+	end
+	if target.path == cur_path then
+		pcall(vim.api.nvim_win_set_cursor, 0, { target.line, 0 })
+	else
+		vim.cmd("edit " .. vim.fn.fnameescape(target.path))
+		pcall(vim.api.nvim_win_set_cursor, 0, { target.line, 0 })
+	end
+end
 
 M.defaults = {
 	["<F5>"] = { action = "continue_or_launch", desc = "dap: 继续 / 启动" },
@@ -90,6 +184,12 @@ M.defaults = {
 	["<F6>"] = { action = "pause", desc = "dap: 暂停" },
 	["<leader>du"] = { action = "toggle_panel", desc = "dap: 面板开关" },
 	["<leader>dR"] = { action = "run_to_cursor", desc = "dap: 运行到光标" },
+	["<leader>dg"] = { action = "goto_current_line", desc = "dap: 执行指针跳到当前行" },
+	["<leader>dL"] = { action = "launch_last", desc = "dap: 启动上次的配置" },
+	["<leader>dl"] = { action = "toggle_log", desc = "dap: 线日志窗口" },
+	["<leader>dr"] = { action = "toggle_repl_buffer", desc = "dap: REPL 缓冲区" },
+	["]B"] = { action = "next_breakpoint", desc = "dap: 下一个断点" },
+	["[B"] = { action = "prev_breakpoint", desc = "dap: 上一个断点" },
 }
 
 --- 应用键位。

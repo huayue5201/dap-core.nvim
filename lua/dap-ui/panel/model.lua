@@ -70,6 +70,24 @@ function Model:console_append(text, kind)
 	self:_changed()
 end
 
+--- 一次追加多条（RTT/日志批量）：只触发一次重绘，避免每条 output 都全量重排。
+---@param items { {text:string, kind:string?} }[]
+function Model:console_append_batch(items)
+	if type(items) ~= "table" or #items == 0 then
+		return
+	end
+	for _, it in ipairs(items) do
+		for _, row in ipairs(Tree.console_rows(it.text, it.kind)) do
+			table.insert(self.console, row)
+		end
+	end
+	local extra = #self.console - CONSOLE_MAX
+	for _ = 1, extra do
+		table.remove(self.console, 1)
+	end
+	self:_changed()
+end
+
 function Model:console_clear()
 	self.console = {}
 	self:_changed()
@@ -402,6 +420,7 @@ function Model:view_state(snap)
 		sessions = snap and snap.sessions or {},
 		section = self.section,
 		phase = session and session.phase,
+		snap = snap,
 	}
 end
 

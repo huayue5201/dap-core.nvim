@@ -211,6 +211,15 @@ function M.run(target, overrides, depth)
 	local core = require("dap-core")
 	local session, err = core.launch(target, overrides)
 	if session then
+		-- 记住这个项目上次成功启动的配置名（按 target 名字或 session 的配置名）
+		local name = type(target) == "string" and target
+			or (type(target) == "table" and target.name)
+			or (session and session.config_name)
+		if type(name) == "string" and name ~= "" then
+			pcall(function()
+				require("dap-ext.projects").remember(name)
+			end)
+		end
 		return session
 	end
 	if err and err.code == "unresolved_input" and depth < 2 then
@@ -300,6 +309,40 @@ function M.launch_default()
 		return M.run(config.name)
 	end
 	return M.pick_and_run()
+end
+
+--- 每项目记住的上次配置名（没有就 nil）。
+function M.last_config_name()
+	local ok, projects = pcall(require, "dap-ext.projects")
+	if not ok then
+		return nil
+	end
+	local root = nil
+	pcall(function()
+		local core = require("dap-core")
+		local cfg = core.default_configuration()
+		root = cfg and cfg._root or nil
+	end)
+	local name = projects.last(root and { root = root } or nil)
+	if name == nil then
+		return nil
+	end
+	-- 配置可能已经被删掉了：只在注册表里还有时才返回
+	for _, c in ipairs(require("dap-core").configurations()) do
+		if c.name == name then
+			return name
+		end
+	end
+	return nil
+end
+
+--- 启动"上次的配置"；没有就退回 launch_default。
+function M.launch_last()
+	local name = M.last_config_name()
+	if name then
+		return M.run(name)
+	end
+	return M.launch_default()
 end
 
 --- 选配置 → 编辑（可选：保存后立即启动）。

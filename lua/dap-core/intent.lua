@@ -43,6 +43,7 @@ local REQUIRED = {
 	["variable.set"] = { "variables_reference", "name", "value" },
 	["expression.set"] = { "expression", "value" },
 	["session.run_to_cursor"] = { "line" },
+	["session.goto"] = { "line" },
 	["watch.add"] = { "expression" },
 	["watch.remove"] = { "id" },
 	["watch.toggle"] = { "id" },
@@ -536,6 +537,82 @@ function M.apply(ctx, intent)
 				ctx.bus:emit("session.run_to_cursor", { session_id = target.id, path = path, line = intent.line })
 			end
 		end)
+		return out
+	elseif intent.type == "session.goto" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		if target:phase() ~= "stopped" then
+			return nil, Err.new("not_stopped", "session.goto needs a stopped session", { session_id = target.id })
+		end
+		local tid = control_thread(target, intent)
+		if not tid then
+			return nil, Err.new("no_thread", "session.goto needs a thread", { session_id = target.id })
+		end
+		local path = intent.path or intent.file
+		if not path then
+			path = require("dap-core.env").get().current_file()
+		end
+		local line = intent.line
+		if type(line) ~= "number" then
+			return nil, Err.new("invalid_intent", "missing field: line", { type = intent.type })
+		end
+		local caps = target.caps
+		if caps and caps.known and caps:known() and not caps:supports("goto_targets") then
+			return nil,
+				Err.new("unsupported", "adapter does not support gotoTargets", {
+					capability = Caps.ALIAS.goto_targets or "supportsGotoTargetsRequest",
+				})
+		end
+		-- 两步：先问 adapter 这一行能跳到哪儿（可能有多个目标，比如循环头/条件），
+		-- 优先选行号相同、列最靠前的那个；再发 goto。
+		local out = { path = path, line = line, thread_id = tid }
+		target:goto_targets(
+			{ source = path and { path = path } or nil, line = line, column = intent.column },
+			function(err, body)
+				if err then
+					out.error = err
+					if ctx.bus then
+						ctx.bus:emit("session.error", { stage = "goto_targets", err = err, session_id = target.id })
+					end
+					return
+				end
+				local targets = (body and body.targets) or {}
+				local pick = targets[1]
+				for _, t in ipairs(targets) do
+					if t.line == line then
+						pick = t
+						break
+					end
+				end
+				if not pick then
+					out.error =
+						Err.new("no_goto_target", "adapter returned no goto target for line " .. tostring(line), {
+							path = path,
+							line = line,
+						})
+					return
+				end
+				out.target_id = pick.id
+				target:goto_request({ thread_id = tid, target_id = pick.id }, function(gerr, gbody)
+					if gerr then
+						out.error = gerr
+						return
+					end
+					out.done = true
+					if ctx.bus then
+						ctx.bus:emit("session.goto", {
+							session_id = target.id,
+							path = path,
+							line = line,
+							target_id = pick.id,
+							body = gbody,
+						})
+					end
+				end)
+			end
+		)
 		return out
 	elseif intent.type == "watch.add" then
 		if not ctx.watches then

@@ -183,6 +183,37 @@ core.launch(1, { program = "other.py" }) -- 下标 + 覆盖（picker 里改参�
 
 ## 快速上手（debugpy）
 
+装法：把仓库放进 `rtp`（`plugin/dap-core.lua` 只做懒加载，不注册键位、不抢焦点）。
+
+```lua
+-- 1) 跑一次自检：看你机器上哪些 adapter 可用
+vim.cmd("checkhealth dap-core")
+```
+
+最小配置（复制就能用）：
+
+```lua
+local core = require("dap-core")
+local ui = require("dap-ui")
+
+core.setup({
+	configurations = {
+		{ name = "Python: 当前文件", type = "debugpy", request = "launch",
+		  program = "${file}", cwd = "${workspaceFolder}", console = "internalConsole" },
+	},
+})
+ui.setup({ panel = { auto_open = true } })
+ui.keymaps()  -- <F5> <F9> <F10> <F11> <F10>/<S-F11> <S-F5> <leader>du / dR / dg / dL / dl / dr / ]B / [B
+```
+
+之后：`<F9>` 下断点 → `<F5>` 启动（第一次会弹配置选择）→ 停住后自动开面板。
+再启动一次直接 `<F5>`：**记住本项目上次用哪个配置**（`dap-ext.projects`，存在
+`stdpath("state")/dap-core/projects.json`），`<leader>dL` 显式重跑上次那个。
+
+`<leader>dg` 是"运行到光标行"：走 DAP 的 `goto`（先 `gotoTargets` 再 `goto`）加一个一次性断点兜底。
+
+校验一条配置长什么样：
+
 ```lua
 local core = require("dap-core")
 
@@ -275,6 +306,8 @@ require("dap-ui").setup({
 	stopped = { enabled = true, jump = false },        -- jump: 停住时直接跳过去（默认不抢焦点）
 	statusline = true,
 	panel = { width = 60, auto_open = true, jump_to_frame = true },
+	layout = "panel",  -- "split"：栈 / 监视+断点 / 输出 三块并排；任何一步失败退回单面板
+	split = { width = 40, height = 8 },
 	inline = { enabled = true, scope = "loc", max = 20 }, -- 停住时在源码里贴 `name = value`
 	hover = { enabled = true, on_cursor_hold = false }, -- CursorHold 自动求值（默认关，省 adapter 往返）
 })
@@ -308,8 +341,10 @@ require("dap-ui").keymaps({ prefix = "<leader>x", mappings = { ["<F5>"] = "conti
 ```
 
 动作表是 `dap-ui.keymaps.actions`（`continue_or_launch` / `stop` / `restart` / `toggle_breakpoint` /
-`step_over` / `step_into` / `step_out` / `pause` / `toggle_panel` / `evaluate`），每个都是"读 snapshot
-→ 发一个意图"，没有自己维护的状态。
+`step_over` / `step_into` / `step_out` / `pause` / `toggle_panel` / `evaluate` / `goto_current_line` /
+`next_breakpoint` / `prev_breakpoint` / `launch_last` / `toggle_log` / `toggle_repl_buffer`），每个都是
+"读 snapshot → 发一个意图"，没有自己维护的状态。默认映射：`<leader>dg` 运行到光标、`<leader>dL` 重跑上次配置、
+`<leader>dl` 日志窗口、`<leader>dr` REPL buffer、`]B`/`[B` 跨文件跳断点。
 
 监视表达式：`require("dap-ui").add_watch("len(items)")` 或面板 `监视` section 里 `a` 添加、`e` 改、
 `x` 删、`<Space>` 启停、`r` 重求值、`c` 清空。表达式由 **core** 持有（`snapshot().watches`），
@@ -325,6 +360,46 @@ filter 列自 `snapshot().exception_filters`，勾上即 `breakpoint.add_at{filt
 自己映射的话：`vim.keymap.set("n", "K", function() require("dap-ui").hover() end)`。
 
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。
+
+**扩展点（第三方插件用，core/dap-ui 不改一行）**：
+
+```lua
+local ui = require("dap-ui")
+
+-- 1) 注册一个面板 section（进左/右/底窗口组）
+ui.register_section({
+	name = "regs", title = "寄存器", group = "right",
+	rows = function(st, snap) return { { id = "reg:pc", kind = "reg", text = "pc = 0x1234" } } end,
+	on_select = function(row, ctx) ctx.panel.open_file(row.node.path, row.node.line) end,
+	keys = { r = function(row, ctx) end },
+})
+
+-- 2) 命名流窗口（RTT / 反汇编 / 任意文本流；批量追加、一次重绘、环形裁剪）
+ui.open_stream("rtt:0", { height = 6, title = "RTT 0" })
+ui.streams.append("rtt:0", "tick 1\n")     -- 不存在时自动开（可在 socket 回调里直接调）
+ui.close_stream("rtt:0")
+ui.streams.close_all()
+
+-- 3) 日志窗口 / 持久 REPL
+ui.log_window()      -- :DapCoreUI log
+ui.repl_buffer()     -- :DapCoreUI repl-buf，独立 buffer 的 REPL（历史、补全）
+
+-- 4) 任意 DAP 请求：core.query 透传（read/writeMemory、goto、disassemble…）
+core.query("write_memory", { memory_reference = "0x20000000", offset = 0, data = "AQID" }, cb)
+```
+
+示例插件在 `examples/embedded`：只依赖上面这些公开 API，就实现了 probe-rs 的 RTT 流
+（`session.event.probe-rs-rtt-data` → 流窗口）和一个内存 section（`read_memory` / `write_memory`）。
+它是"扩展点够不够"的验收标准：写它时没有改 core 一行。
+
+**从 VS Code 扩展生成描述符**：`contributes.debuggers[].configurationAttributes` 本身就是 JSON Schema，
+所以字段校验/表单可以照搬，只有启动方式需要你给：
+
+```lua
+require("dap-ext.from_package").register(core, "/path/to/ext/package.json", {
+	command = "node", args = { "/path/to/ext/out/debugAdapter.js" },
+})
+```
 ## 配置文件：launch.json 与字段契约
 
 DAP 规范**不定义**配置文件格式（`LaunchRequestArguments` 只说"Additional attributes are

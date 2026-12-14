@@ -104,13 +104,15 @@ describe("P2 queries", function()
 	it("read_memory returns decoded detail", function()
 		local detail
 		local s = mk(function()
-			return { address = "0x1000", data = "de ad be ef", unreadableBytes = 0 }
+			return { address = "0x1000", data = "3q2+7w==", unreadableBytes = 0 }
 		end)
 		s:read_memory({ memory_reference = "0x1000", count = 4 }, function(_, _, d)
 			detail = d
 		end)
 		assert_eq("readMemory", s.requests[1].command)
 		assert_eq("deadbeef", detail.hex)
+		assert_eq(0xde, detail.bytes[1])
+		assert_eq(4, #detail.bytes)
 		assert_eq("0x1000", s.requests[1].args.memoryReference)
 	end)
 

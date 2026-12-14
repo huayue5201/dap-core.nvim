@@ -483,6 +483,35 @@ function Session:disassemble(args, cb)
 end
 
 --- 读内存（supportsReadMemoryRequest）；返回已解码字节 + hex
+--- base64 → 字节数组（DAP readMemory 的 data 字段）。
+local B64_MAP = {}
+do
+	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for i = 1, #alphabet do
+		B64_MAP[alphabet:sub(i, i)] = i - 1
+	end
+end
+
+local function decode_base64(text)
+	local out = {}
+	local buf, bits = 0, 0
+	for i = 1, #text do
+		local ch = text:sub(i, i)
+		local v = B64_MAP[ch]
+		if v then
+			buf = buf * 64 + v
+			bits = bits + 6
+			if bits >= 8 then
+				bits = bits - 8
+				local div = 2 ^ bits
+				out[#out + 1] = math.floor(buf / div) % 256
+				buf = buf % div
+			end
+		end
+	end
+	return out
+end
+
 function Session:read_memory(args, cb)
 	return self:request("readMemory", {
 		memoryReference = args.memory_reference or args.memoryReference,
@@ -492,15 +521,49 @@ function Session:read_memory(args, cb)
 		if err or not body then
 			return cb and cb(err)
 		end
+		local raw = body.data or ""
+		local bytes
+		if raw:match("^%s*0[xX]") then
+			-- 有些 adapter 直接给 hex 文本而不是 base64（规范要求 base64，这里两边都认）
+			bytes = {}
+			local h = raw:gsub("0[xX]", ""):gsub("[^%x]", "")
+			for i = 1, #h, 2 do
+				bytes[#bytes + 1] = tonumber(h:sub(i, i + 1), 16)
+			end
+		else
+			bytes = decode_base64(raw)
+		end
+		local hex = {}
+		for _, b in ipairs(bytes) do
+			hex[#hex + 1] = string.format("%02x", b)
+		end
 		if cb then
 			cb(nil, body, {
 				address = body.address,
-				bytes = body.data,
-				hex = (body.data or ""):gsub("%s+", ""),
+				bytes = bytes,
+				hex = table.concat(hex),
 				unreadable_bytes = body.unreadableBytes,
 			})
 		end
 	end)
+end
+
+--- 写内存（supportsWriteMemoryRequest）。data 是 base64 编码的字节串。
+function Session:write_memory(args, cb)
+	return self:request("writeMemory", {
+		memoryReference = args.memory_reference or args.memoryReference,
+		offset = args.offset,
+		data = args.data,
+		allowPartial = args.allow_partial or args.allowPartial,
+	}, cb)
+end
+
+--- 跳到某个跳转目标（goto 请求；targetId 来自 goto_targets / gotoTargets）
+function Session:goto_request(args, cb)
+	return self:request("goto", {
+		threadId = args.thread_id or args.threadId,
+		targetId = args.target_id or args.targetId,
+	}, cb)
 end
 
 --- 某行的可用断点位置（supportsBreakpointLocationsRequest）
@@ -954,5 +1017,7 @@ function Session:restart(opts, cb)
 	})
 	return true
 end
+
+M.Session = Session
 
 return M

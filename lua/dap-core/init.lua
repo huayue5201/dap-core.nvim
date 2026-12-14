@@ -452,7 +452,7 @@ end
 --- 异步只读查询。core 只做协议层封装，不做语义（不回跳转、不弹窗）。
 --- name ∈ threads | stack_trace | scopes | variables | evaluate | source | modules |
 ---        loaded_sources | goto_targets | step_in_targets | completions | exception_info | disassemble |
----        read_memory | breakpoint_locations | configurations | request
+---        read_memory | write_memory | goto | breakpoint_locations | configurations | request
 local function pick_session(c, args)
 	if type(args) == "table" and args.session_id then
 		local s = c.sessions[args.session_id]
@@ -525,6 +525,10 @@ function M.query(name, args, cb)
 		return s:disassemble(args, cb)
 	elseif name == "read_memory" then
 		return s:read_memory(args, cb)
+	elseif name == "write_memory" then
+		return s:write_memory(args, cb)
+	elseif name == "goto" then
+		return s:goto_request(args, cb)
 	elseif name == "data_breakpoint_info" then
 		return s:data_breakpoint_info({
 			variables_reference = args.variables_reference or args.variablesReference,
@@ -818,6 +822,11 @@ function M.config_fields(type_name, request, config)
 end
 
 --- 线日志：配置 + 读取（UI 可以用它渲染 :DapShowLog）
+--- 内部状态（:checkhealth / 测试用，不要依赖其形状）。
+function M._ctx()
+	return ctx
+end
+
 function M.log(opts)
 	if opts then
 		log.configure(opts)

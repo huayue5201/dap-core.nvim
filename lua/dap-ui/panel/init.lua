@@ -16,7 +16,12 @@ local Tree = require("dap-ui.panel.tree")
 
 local M = {}
 
-local SECTIONS = { "stack", "breakpoints", "watch", "sessions", "modules", "console" }
+local sections = require("dap-ui.panel.sections")
+
+local BASE_SECTIONS = { "stack", "breakpoints", "watch", "sessions", "modules", "console" }
+-- 动态列表：内置 section + 第三方注册的（见 dap-ui.register_section）。
+-- 存成同一张表（原地改内容），winbar/点击回调里引用的都是这张表。
+local SECTIONS = {}
 local TITLES = {
 	stack = "栈",
 	breakpoints = "断点",
@@ -25,6 +30,39 @@ local TITLES = {
 	modules = "模块",
 	console = "输出",
 }
+
+local function refresh_sections()
+	for i = #SECTIONS, 1, -1 do
+		SECTIONS[i] = nil
+	end
+	for _, name in ipairs(BASE_SECTIONS) do
+		SECTIONS[#SECTIONS + 1] = name
+	end
+	for _, def in ipairs(sections.list()) do
+		local found = false
+		for _, name in ipairs(SECTIONS) do
+			if name == def.name then
+				found = true
+				break
+			end
+		end
+		if not found then
+			SECTIONS[#SECTIONS + 1] = def.name
+		end
+		TITLES[def.name] = def.title
+	end
+end
+
+refresh_sections()
+
+--- 扩展点：给面板加一个 section（第三方插件用）。
+---@param def { name:string, title:string?, group:"left"|"right"|"bottom"?, rows:fun(st:table, snap:table):table[], on_select:fun(row:table, ctx:table)?, keys:table? }
+function M.register_section(def)
+	local item = sections.register(def)
+	refresh_sections()
+	require("dap-ui.panel.split").add_section(def.group or "right", def.name)
+	return item
+end
 
 local model, view
 local core_ref
@@ -36,6 +74,22 @@ local cfg = {
 }
 
 local section_idx = 1
+
+local output_queue = {}
+local output_scheduled = false
+
+local function flush_output()
+	output_scheduled = false
+	if not model then
+		return
+	end
+	local items = output_queue
+	output_queue = {}
+	if #items == 0 then
+		return
+	end
+	model:console_append_batch(items)
+end
 
 local function ui_core()
 	return core_ref or require("dap-core")
@@ -262,6 +316,11 @@ local function handle_row(row)
 	if not row then
 		return
 	end
+	local custom = row.section and sections.get(row.section)
+	if custom and custom.on_select then
+		custom.on_select(row, { core = ui_core(), model = model, panel = M, view = view })
+		return
+	end
 	if row.kind == "thread" then
 		model:select_thread(row.node.id)
 	elseif row.kind == "frame" then
@@ -377,6 +436,17 @@ local function keymaps(bufnr)
 			M.toggle_watch(row.watch)
 		end
 	end, "dap-ui: 启用/禁用断点 / 监视表达式")
+	for _, def in ipairs(sections.list()) do
+		if type(def.keys) == "table" then
+			for lhs, fn in pairs(def.keys) do
+				map(lhs, function()
+					if current_section() == def.name then
+						fn(view:current_row(), { core = ui_core(), model = model, panel = M, view = view })
+					end
+				end, "dap-ui: " .. def.title)
+			end
+		end
+	end
 	map("c", function()
 		local section = current_section()
 		if section == "console" then
@@ -930,12 +1000,15 @@ function M.on_event(event, payload)
 	elseif event == "session.thread" or event == "session.state" then
 		redraw()
 	elseif event == "session.output" then
-		model:console_append(
-			payload and payload.output,
-			payload and payload.category == "stderr" and "error" or "console"
-		)
-		if view:is_open() and current_section() == "console" then
-			redraw()
+		-- 批量：一次 tick 内多条 output 只重排一次（RTT 输出几千行/秒时这是生死线）
+		output_queue[#output_queue + 1] = {
+			text = payload and payload.output,
+			kind = payload and payload.category == "stderr" and "error" or "console",
+		}
+		if not output_scheduled then
+			output_scheduled = true
+			-- 总是 schedule：同一次回调里的多条 output 才会合并成一次刷新
+			vim.schedule(flush_output)
 		end
 	elseif event == "breakpoint.*" then
 		if view:is_open() and current_section() == "breakpoints" then

@@ -124,6 +124,10 @@ local META = {
 		desc = "运行到指定行：放一个一次性断点再继续，命中后该断点自动消失。",
 		params = { line = "integer", path = "string?" },
 	},
+	["session.goto"] = {
+		desc = "让执行指针跳到指定行（gotoTargets + goto，需 adapter 支持），不改变调用栈，只移动当前帧的执行位置。",
+		params = { line = "integer", path = "string?", column = "integer?", thread_id = "integer?" },
+	},
 	["watch.add"] = {
 		desc = "加一个监视表达式；每次停住按当前帧求值（同表达式自动去重）。",
 		params = {

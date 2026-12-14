@@ -167,3 +167,21 @@ launch.json：`require("dap-ext.launchjson")` 支持注释与尾逗号、compoun
 真 adapter（debugpy）只用来证明"协议这条路走得通"。
 
  vim:tw=78:ts=8:noet:ft=help:norl:
+
+==============================================================================
+12. 扩展点与基础设施                                        *dap-core-extend*
+
+dap-ui.register_section({name, title, group, rows, on_select, keys})
+    注册面板 section（group: left/right/bottom）。rows(st, snap) 返回行表。
+dap-ui.open_stream(name, opts) / dap-ui.streams.append(name, text)
+    命名流窗口，批量追加、自动裁剪（max_lines，默认 2000）。
+dap-ui.log_window() / dap-ui.repl_buffer()
+    线日志窗口 / 持久 REPL buffer。
+core.query("write_memory" | "goto" | "disassemble" | ...)
+    任意 DAP 请求透传（core.query 的完整列表见 core.intents() 与帮助）。
+dap-ext.from_package.register(core, pkg, {command=, args=})
+    从 VS Code 扩展 package.json 的 contributes.debuggers 生成描述符。
+dap-ext.projects.remember(name) / .last()
+    按项目根目录记住上次启动配置。
+:checkhealth dap-core
+    自检：transports / adapters / 断点类型 / 可执行文件。

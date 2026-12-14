@@ -258,6 +258,14 @@ function M.rows(st)
 		end
 	end
 
+	local custom = require("dap-ui.panel.sections").get(section)
+	if custom then
+		for _, r in ipairs(custom.rows(st, st.snap) or {}) do
+			r.section = section
+			push(r)
+		end
+	end
+
 	if section == "console" then
 		for i, entry in ipairs(st.console or {}) do
 			push({
