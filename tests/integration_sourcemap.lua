@@ -48,7 +48,11 @@ core.apply({
 
 -- 用户在**本地**路径上下的断点，adapter 那边必须是远端路径
 vim.cmd("edit " .. vim.fn.fnameescape(local_file))
-local bp = core.apply({ type = "breakpoint.add", kind = "source", payload = { source = { path = local_file }, line = 2 } }).breakpoint
+local bp = core.apply({
+	type = "breakpoint.add",
+	kind = "source",
+	payload = { source = { path = local_file }, line = 2 },
+}).breakpoint
 check(bp ~= nil, "断点建在本地路径上")
 check(bp.payload.source.path == local_file, "store 里存本地路径", bp.payload.source.path)
 
@@ -69,7 +73,11 @@ vim.wait(5000, function()
 end, 50)
 local list = core.snapshot().breakpoints.list
 check(list[1] and list[1].status == "verified", "adapter 回报的断点是 verified", list[1] and list[1].status)
-check(list[1] and list[1].payload.source.path == local_file, "状态回写后 store 仍是本地路径", list[1] and list[1].payload.source.path)
+check(
+	list[1] and list[1].payload.source.path == local_file,
+	"状态回写后 store 仍是本地路径",
+	list[1] and list[1].payload.source.path
+)
 
 -- 栈帧的 source.path 必须是本地路径（否则 UI 找不到 buffer、jump 会失败）
 local frame_path

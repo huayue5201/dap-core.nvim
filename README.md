@@ -233,6 +233,7 @@ end)
 | 改变量的值（面板变量行 `e`，或 `set_variable`） | 可用 |
 | 运行到光标（`<leader>dR`，一次性断点） | 可用 |
 | 远程调试路径映射（`pathMappings` / `sourceFileMap`） | 可用 |
+| 模块 / 已加载源码列表（面板「模块」section） | 可用 |
 | `dap-ui`：断点编辑表单（条件 / 命中 / 日志点）、异常断点 picker | 可用 |
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |

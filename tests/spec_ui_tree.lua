@@ -136,3 +136,52 @@ describe("dap-ui.panel.tree", function()
 		assert_eq("  a.py:2", lines[1].text)
 	end)
 end)
+
+describe("模块 section", function()
+	local Tree = require("dap-ui.panel.tree")
+
+	it("没有数据时给一行提示", function()
+		local rows = Tree.module_rows({})
+		assert_eq(1, #rows)
+		assert_eq("loading", rows[1].kind)
+	end)
+
+	it("错误行带 ✕", function()
+		local rows = Tree.module_rows({ modules = { error = "adapter 不支持 modules" } })
+		assert_eq("error", rows[1].kind)
+		assert(rows[1].text:find("✕", 1, true) ~= nil)
+	end)
+
+	it("模块行带路径和版本，可打开", function()
+		local rows = Tree.module_rows({
+			modules = {
+				mode = "modules",
+				list = {
+					{ id = 1, name = "app", path = "/proj/app.py", version = "1.0" },
+					{ id = 2, name = "typing" },
+				},
+			},
+		})
+		assert_eq(2, #rows)
+		assert_eq("module", rows[1].kind)
+		assert(rows[1].text:find("/proj/app.py", 1, true) ~= nil)
+		assert(rows[1].text:find("(1.0)", 1, true) ~= nil)
+		assert_eq("/proj/app.py", rows[1].path)
+		assert_eq(nil, rows[2].path, "没有 path 的模块不给路径")
+		assert_eq("DapCoreMuted", rows[2].hl, "没有 path 的模块用弱化色")
+	end)
+
+	it("已加载源码模式用 path 当文本", function()
+		local rows = Tree.module_rows({
+			modules = { mode = "sources", list = { { name = "app.py", path = "/proj/app.py" } } },
+		})
+		assert_eq("source", rows[1].kind)
+		assert_eq("/proj/app.py", rows[1].text)
+		assert_eq("/proj/app.py", rows[1].path)
+	end)
+
+	it("空列表给提示而不是空白", function()
+		local rows = Tree.module_rows({ modules = { mode = "sources", list = {} } })
+		assert_eq("empty", rows[1].kind)
+	end)
+end)

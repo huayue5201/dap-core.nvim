@@ -70,6 +70,71 @@ end
 ---   loading: table<string, boolean>, errors: table<string, string>,
 ---   breakpoints: table[]? }
 ---@return table[] rows { id, kind, depth, text, hl, expandable, expanded, selected, ref, node }
+--- 模块 / 已加载源码的行（纯函数）。
+--- 模块不是树：adapter 给的是扁平列表，按名字排一下就够。
+function M.module_rows(st)
+	local mod = st.modules
+	if mod == nil or mod.loading then
+		return { { id = "modules:loading", kind = "loading", depth = 0, text = "…", hl = "DapCoreMuted" } }
+	end
+	if mod.error then
+		return {
+			{
+				id = "modules:error",
+				kind = "error",
+				depth = 0,
+				text = "✕ " .. tostring(mod.error),
+				hl = "DapCoreError",
+			},
+		}
+	end
+	local rows = {}
+	local list = mod.list or {}
+	if #list == 0 then
+		return {
+			{
+				id = "modules:empty",
+				kind = "empty",
+				depth = 0,
+				text = mod.mode == "sources" and "（adapter 没有报告已加载源码）"
+					or "（adapter 没有报告模块）",
+				hl = "DapCoreMuted",
+			},
+		}
+	end
+	for i, m in ipairs(list) do
+		if mod.mode == "sources" then
+			rows[#rows + 1] = {
+				id = "source:" .. i,
+				kind = "source",
+				depth = 0,
+				text = m.path or m.name or "?",
+				hl = m.path and "DapCoreModule" or "DapCoreMuted",
+				path = m.path,
+				node = m,
+			}
+		else
+			local text = m.name or m.path or ("module " .. tostring(m.id))
+			if m.path and m.path ~= m.name then
+				text = text .. "  " .. m.path
+			end
+			if m.version then
+				text = text .. "  (" .. tostring(m.version) .. ")"
+			end
+			rows[#rows + 1] = {
+				id = "module:" .. i,
+				kind = "module",
+				depth = 0,
+				text = text,
+				hl = m.path and "DapCoreModule" or "DapCoreMuted",
+				path = m.path,
+				node = m,
+			}
+		end
+	end
+	return rows
+end
+
 function M.rows(st)
 	local rows = {}
 
@@ -153,6 +218,12 @@ function M.rows(st)
 				hl = hl,
 				watch = w,
 			})
+		end
+	end
+
+	if section == "modules" then
+		for _, row in ipairs(M.module_rows(st)) do
+			push(row)
 		end
 	end
 

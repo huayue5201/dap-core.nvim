@@ -16,8 +16,8 @@ local Tree = require("dap-ui.panel.tree")
 
 local M = {}
 
-local SECTIONS = { "stack", "breakpoints", "watch", "console" }
-local TITLES = { stack = "栈", breakpoints = "断点", watch = "监视", console = "输出" }
+local SECTIONS = { "stack", "breakpoints", "watch", "modules", "console" }
+local TITLES = { stack = "栈", breakpoints = "断点", watch = "监视", modules = "模块", console = "输出" }
 
 local model, view
 local core_ref
@@ -95,6 +95,48 @@ local function jump_to(row)
 	end
 end
 
+--- 打开模块/源码路径。焦点留在面板（和 jump_to_frame 一致）。
+local function open_file(path, line)
+	if not path or path == "" then
+		return
+	end
+	local panel_win = view.winid
+	local cursor = { line or 1, 0 }
+	for _, w in ipairs(vim.api.nvim_list_wins()) do
+		if w ~= panel_win and vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)) == path then
+			pcall(vim.api.nvim_win_set_cursor, w, cursor)
+			return true
+		end
+	end
+	-- 优先开在"面板之外当前焦点所在窗口"，没有就开在第一个别的窗口
+	local target
+	local cur = vim.api.nvim_get_current_win()
+	if cur ~= panel_win and vim.api.nvim_win_is_valid(cur) then
+		target = cur
+	end
+	if not target then
+		for _, w in ipairs(vim.api.nvim_list_wins()) do
+			if w ~= panel_win then
+				target = w
+				break
+			end
+		end
+	end
+	if not target then
+		return false
+	end
+	local ok = pcall(vim.api.nvim_win_call, target, function()
+		vim.cmd("edit " .. vim.fn.fnameescape(path))
+		pcall(vim.api.nvim_win_set_cursor, target, cursor)
+	end)
+	return ok
+end
+
+--- 打开路径到"另一个窗口"（面板之外的第一个窗口）。给模块/源码行用。
+function M.open_file(path, line)
+	return open_file(path, line)
+end
+
 local function row_is_variable(row)
 	return row ~= nil and row.kind == "var" and row.node ~= nil and row.node.name ~= nil
 end
@@ -116,6 +158,10 @@ local function handle_row(row)
 	elseif row.kind == "scope" or row.kind == "var" then
 		if row.expandable then
 			model:toggle(row.id, row.ref)
+		end
+	elseif row.kind == "module" or row.kind == "source" then
+		if not open_file(row.path, 1) then
+			vim.notify("dap-ui: 打不开 " .. tostring(row.path), vim.log.levels.WARN)
 		end
 	elseif row.kind == "breakpoint" then
 		ui_core().apply({ type = "breakpoint.toggle", id = row.node.id })
@@ -140,6 +186,11 @@ local function keymaps(bufnr)
 	map("<S-Tab>", function()
 		M.next_section(-1)
 	end, "dap-ui: 上一个 section")
+	map("s", function()
+		if current_section() == "modules" then
+			model:toggle_modules_mode()
+		end
+	end, "dap-ui: 模块 / 已加载源码")
 	map("r", function()
 		if current_section() == "watch" then
 			ui_core().refresh_watches({}, function()
@@ -549,6 +600,22 @@ end
 --- 会话/断点事件 → 面板。由 dap-ui/init.lua 调用。
 ---@param event string
 ---@param payload table?
+--- 打开面板并切到模块 section。
+function M.show_modules(mode)
+	M.open()
+	if mode then
+		model.modules_mode = mode
+	end
+	section_idx = 4
+	model:set_section(current_section())
+	redraw()
+end
+
+--- 当前是"模块"还是"已加载源码"。
+function M.module_mode()
+	return model and model.modules_mode or "modules"
+end
+
 function M.on_event(event, payload)
 	if not model then
 		return
@@ -573,8 +640,13 @@ function M.on_event(event, payload)
 	elseif event == "session.continued" or event == "session.exited" then
 		model:reset({ keep_thread = true })
 		redraw()
+	elseif event == "session.started" then
+		-- 新会话的模块列表和上一个会话无关
+		model:reset_modules()
+		redraw()
 	elseif event == "session.terminated" or event == "session.closed" then
 		model:reset()
+		model.modules = nil
 		M.close()
 	elseif event == "session.thread" or event == "session.state" then
 		redraw()

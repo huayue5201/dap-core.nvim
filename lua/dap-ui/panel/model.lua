@@ -26,6 +26,9 @@ function M.new(core)
 		selected_frame = nil,
 		loading = {},
 		console = {},
+		-- 模块 section：adapter 给的扁平列表，切 section 时才问
+		modules = nil,
+		modules_mode = "modules",
 		version = 0,
 		_gen = 0,
 		_listeners = {},
@@ -243,8 +246,83 @@ end
 
 --- 当前面板要画的状态（交给 tree.lua）。
 function Model:set_section(name)
+	local changed = self.section ~= name
 	self.section = name
+	if name == "modules" and (changed or self.modules == nil) then
+		self:_changed()
+		return self:load_modules()
+	end
 	self:_changed()
+end
+
+--- 模块 / 已加载源码。adapter 变了（重启、换会话）就作废重取。
+function Model:reset_modules()
+	self._modules_gen = (self._modules_gen or 0) + 1
+	self.modules = nil
+	if self.section == "modules" then
+		self:load_modules()
+	end
+end
+
+--- adapter 能力位。返回 nil = 还不知道（还没收到 initialize 响应），
+--- true/false = 明确支持/不支持。capabilities 非空但缺这个字段，按"不支持"处理：
+--- DAP 里 false 和"没写"是一个意思，而缺失时发请求可能永远等不到响应。
+local function caps_flag(snap, flag)
+	local caps = snap and snap.capabilities
+	if type(caps) ~= "table" or next(caps) == nil then
+		return nil
+	end
+	local v = caps[flag]
+	return v == true
+end
+
+function Model:load_modules()
+	local mode = self.modules_mode or "modules"
+	-- 模块列表和"停在哪一帧"无关，所以不用 _gen（stopped 会一直 bump 它），
+	-- 只用一个自己的令牌：重复请求/切模式时旧的响应作废。
+	self._modules_gen = (self._modules_gen or 0) + 1
+	local gen = self._modules_gen
+	self.modules = { mode = mode, loading = true }
+	self:_changed()
+	local snap = self.core.snapshot()
+	local flag = mode == "sources" and "supportsLoadedSourcesRequest" or "supportsModulesRequest"
+	if caps_flag(snap, flag) == false then
+		self.modules = {
+			mode = mode,
+			error = "adapter 不支持" .. (mode == "sources" and " loadedSources" or " modules"),
+		}
+		self:_changed()
+		return
+	end
+	local function done(err, list)
+		if gen ~= self._modules_gen then
+			return
+		end
+		if err then
+			self.modules = { mode = mode, error = tostring(err.message or err) }
+		else
+			self.modules = { mode = mode, list = list or {} }
+		end
+		self:_changed()
+	end
+	if mode == "sources" then
+		self.core.query("loaded_sources", {}, function(err, sources)
+			done(err, sources)
+		end)
+	else
+		self.core.query("modules", {}, function(err, body)
+			if err then
+				return done(err)
+			end
+			done(nil, type(body) == "table" and body.modules or nil)
+		end)
+	end
+end
+
+--- 在"模块"和"已加载源码"之间切。
+function Model:toggle_modules_mode()
+	self.modules_mode = (self.modules_mode == "modules") and "sources" or "modules"
+	self:load_modules()
 end
 
 function Model:view_state(snap)
@@ -260,6 +338,7 @@ function Model:view_state(snap)
 		breakpoints = snap and snap.breakpoints and snap.breakpoints.list or {},
 		watches = snap and snap.watches and snap.watches.list or {},
 		console = self.console,
+		modules = self.modules,
 		section = self.section,
 		phase = session and session.phase,
 	}

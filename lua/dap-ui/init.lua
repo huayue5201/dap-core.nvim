@@ -58,6 +58,15 @@ function M.panel()
 	return panel
 end
 
+--- 打开面板并看模块列表（mode = "modules" | "sources"）。
+function M.show_modules(mode)
+	local p = panel
+	if not p then
+		return nil
+	end
+	return p.show_modules(mode)
+end
+
 --- 重绘（合并同一轮事件里的多次请求）。
 function M.refresh()
 	if not enabled or pending then
@@ -381,6 +390,8 @@ function M.commands()
 			end
 		elseif sub == "config" then
 			require("dap-ui.launch").pick_and_edit({ run = false })
+		elseif sub == "modules" then
+			M.show_modules(args.fargs[2])
 		elseif sub == "repl" then
 			if panel then
 				panel.prompt_repl()
@@ -401,6 +412,7 @@ function M.commands()
 				"panel",
 				"hover",
 				"repl",
+				"modules",
 				"exceptions",
 				"edit",
 				"launch",

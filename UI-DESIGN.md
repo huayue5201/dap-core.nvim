@@ -158,6 +158,22 @@ resize、`wincmd`、`:q`、鼠标选区、搜索全部免费。nvim-dap 的 763 
 JSON 里的 `nil` 和"没提这个 key"是同一件事，靠假值（`""` / `false`）表达又会污染 wire payload，
 所以清空必须显式声明，这是 core 侧的接口约定（`breakpoint.patch` 意图的 `unset`）。
 
+## 5.7 模块 section
+
+「模块」是**扁平列表**，不是树 —— adapter 给的就是 flat `modules[]`（`id/name/path/version/isUserCode`），
+造假层级只会让「这东西从哪加载的」更难回答。
+
+- 两种模式共用一块地方：`mode = "modules"`（`modules` 请求）与 `mode = "sources"`（`loadedSources`），
+  键 `s` 切换。理由：这两列表回答的是同一个问题（"这个文件是谁"），并排两个 section 只是浪费宽度。
+- **不支持就别问**。DAP 里 `supportsModulesRequest: false` 和"没写这个字段"是同一个意思，
+  但请求发出去 adapter 可能永远不回（真 debugpy 就是这样：不声明 `supportsLoadedSourcesRequest`
+  且收到 `loadedSources` 后不响应，只能等 30s 超时）。所以 section 先看 capabilities：
+  已知不支持就直接渲染一行 `✕ adapter 不支持 …`；capabilities 还是空的（还没收到 initialize 响应）才尝试。
+- 数据只在切到该 section 时取，并且用**自己的令牌**作废旧响应 —— 不能复用 `_gen`：
+  `_gen` 每次 stopped 都会 +1，模块列表和"停在哪一帧"无关。
+- `<CR>` 打开 `path` 到"面板之外、当前焦点所在的窗口"（没有就第一个别的窗口），焦点留在面板；
+  已打开同一文件时只移动它的光标。
+
 ## 6. 事件 → 渲染
 
 `bus` 事件细粒度，渲染只吃 snapshot。controller 统一置脏 + 合并：
