@@ -171,7 +171,7 @@ function Sync:_buckets(group, caps)
 	return buckets
 end
 
-function Sync:_payload(group, scope_key, entries, caps)
+function Sync:_payload(group, scope_key, entries, caps, session)
 	-- 组级 payload：请求参数不是"每断点一个元素"的 adapter（如 exception filters）
 	if group.payload_fn then
 		return group.payload_fn(entries, { scope_key = scope_key, caps = caps })
@@ -181,6 +181,11 @@ function Sync:_payload(group, scope_key, entries, caps)
 		table.insert(elements, e.kind.encode(e.bp))
 	end
 	if group.scope == "buffer" then
+		-- 远程调试：本地路径换成 adapter 认识的远端路径
+		local remote_path = scope_key
+		if session and session.path_map then
+			remote_path = session.path_map:to_remote(scope_key)
+		end
 		local lines = {}
 		for _, e in ipairs(entries) do
 			if e.bp.payload.line then
@@ -188,7 +193,7 @@ function Sync:_payload(group, scope_key, entries, caps)
 			end
 		end
 		return {
-			source = { path = scope_key, name = basename(scope_key) },
+			source = { path = remote_path, name = basename(remote_path) },
 			sourceModified = false,
 			breakpoints = elements,
 			lines = lines,
@@ -210,7 +215,7 @@ end
 
 --- 发送一个 (group, scope_key) 批次到某个会话
 function Sync:_send(group, scope_key, entries, session, cb)
-	local payload = self:_payload(group, scope_key, entries, session and session.caps or nil)
+	local payload = self:_payload(group, scope_key, entries, session and session.caps or nil, session)
 	local order = {}
 	for _, e in ipairs(entries) do
 		table.insert(order, e)

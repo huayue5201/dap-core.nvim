@@ -10,6 +10,7 @@ local Err = require("dap-core.error")
 local Caps = require("dap-core.capabilities")
 local State = require("dap-core.state")
 local Protocol = require("dap-core.protocol")
+local Sourcemap = require("dap-core.sourcemap")
 local Transport = require("dap-core.transport")
 local bus_mod = require("dap-core.bus")
 local env_mod = require("dap-core.env")
@@ -103,6 +104,14 @@ function Session:once_closed(fn)
 	table.insert(self._close_hooks, fn)
 end
 
+--- 路径映射（没配置时是空映射，两个方向都是恒等）。
+function Session:_pathmap()
+	if not self.path_map then
+		self.path_map = Sourcemap.new(nil)
+	end
+	return self.path_map
+end
+
 --- 是否已经可以下发断点。initializing 阶段 adapter 还没准备好，
 --- 此时发 setBreakpoints 会被某些 adapter 直接拒绝。
 function Session:accepts_breakpoints()
@@ -137,6 +146,9 @@ function Session:start(spec)
 		return nil, Err.new("invalid_spec", "spec.transport is required")
 	end
 	self.adapter = spec
+	-- 远程调试：adapter 说远端路径、本地 buffer 用本地路径。翻译只发生在协议边界，
+	-- store/snapshot 里永远是本地路径（否则 UI 找不到 buffer、断点对不上）。
+	self.path_map = Sourcemap.from_config(spec.arguments, spec.path_mappings or self.path_mappings)
 	local ok, err = self.state:to("starting")
 	if not ok then
 		return nil, err
@@ -362,7 +374,15 @@ end
 
 function Session:stack_trace(thread_id, cb)
 	return self:request("stackTrace", { threadId = thread_id }, function(err, body)
-		cb(err, body and body.stackFrames)
+		local frames = body and body.stackFrames
+		if frames and not self:_pathmap():is_empty() then
+			for _, f in ipairs(frames) do
+				if type(f.source) == "table" then
+					self:_pathmap():source_to_local(f.source)
+				end
+			end
+		end
+		cb(err, frames)
 	end)
 end
 
@@ -399,7 +419,7 @@ end
 --- 源码内容（按 sourceReference 从 adapter 取；没有 reference 时返回 source.path 让调用方自己读）
 function Session:source(args, cb)
 	return self:request("source", {
-		source = args.source,
+		source = self:_pathmap():source_to_remote(args.source),
 		sourceReference = args.source_reference or args.sourceReference,
 	}, cb)
 end
@@ -416,8 +436,14 @@ end
 --- 已加载源码列表（supportsLoadedSourcesRequest）
 function Session:loaded_sources(cb)
 	return self:request("loadedSources", {}, function(err, body)
+		local sources = body and body.sources
+		if sources and not self:_pathmap():is_empty() then
+			for _, src in ipairs(sources) do
+				self:_pathmap():source_to_local(src)
+			end
+		end
 		if cb then
-			cb(err, body and body.sources, body)
+			cb(err, sources, body)
 		end
 	end)
 end
@@ -591,6 +617,10 @@ function Session:_on_event(event, body)
 			self.state:to("terminated")
 		end
 	elseif event == "breakpoint" then
+		-- adapter 报的可能是远端路径；store 只认本地路径，所以在这里翻译一次
+		if type(body.breakpoint) == "table" and type(body.breakpoint.source) == "table" then
+			self:_pathmap():source_to_local(body.breakpoint.source)
+		end
 		self:_emit("session.breakpoint", {
 			reason = body.reason,
 			breakpoint = body.breakpoint,

@@ -40,6 +40,8 @@ function M.setup(opts)
 			caps = opts.caps,
 			request_timeout = opts.request_timeout,
 		})
+		-- 全局默认路径映射（远端 → 本地）；launch 配置里的 pathMappings 会覆盖它
+		s.path_mappings = opts.path_mappings or opts.pathMappings
 		sessions[s.id] = s
 		bps.sync:attach(s)
 		-- 配置阶段：断点必须先于 configurationDone 完成同步（P4 的时序边界）。
