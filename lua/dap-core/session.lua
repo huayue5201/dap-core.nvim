@@ -564,6 +564,16 @@ function Session:step(kind, thread_id, cb)
 	return self:request(kind, { threadId = thread_id }, cb)
 end
 
+--- 数据断点：问 adapter "这个变量能不能设数据断点"（supportsDataBreakpoints）。
+--- 返回 { dataId, description, accessTypes, canPersist }
+function Session:data_breakpoint_info(args, cb)
+	return self:request("dataBreakpointInfo", {
+		variablesReference = args.variables_reference or args.variablesReference,
+		name = args.name,
+		frameId = args.frame_id or args.frameId,
+	}, cb)
+end
+
 function Session:pause(thread_id, cb)
 	return self:request("pause", { threadId = thread_id }, cb)
 end

@@ -1,0 +1,163 @@
+*dap-core.txt*  DAP 的 core，不绑定 UI
+
+==============================================================================
+目录                                                        *dap-core-contents*
+  1. 这是什么 .......................... |dap-core-intro|
+  2. 快速开始 .......................... |dap-core-quickstart|
+  3. core API .......................... |dap-core-api|
+  4. 意图（intent）与事件 .............. |dap-core-intents|
+  5. 断点类型扩展 ...................... |dap-core-kinds|
+  6. UI（dap-ui） ...................... |dap-core-ui|
+  7. AI（dap-ai） ...................... |dap-core-ai|
+  8. adapter 与 launch.json ............ |dap-core-adapters|
+  9. 测试与贡献 ........................ |dap-core-testing|
+
+==============================================================================
+1. 这是什么                                                     *dap-core-intro*
+
+dap-core.nvim 是一个 DAP 客户端内核：它说协议、管会话与断点，不画界面。
+所有状态都在 core 里，UI 与 AI 只是它的投影；每次写操作都是一个"意图"数据，
+不是一串回调。因此：
+
+  - 可以在 headless / 测试 / 未来的 AI 宿主里直接用；
+  - 换 UI 不用动 core；加断点类型不用动 core；
+  - core 不 require 任何 UI 模块，也不碰窗口。
+
+==============================================================================
+2. 快速开始                                                 *dap-core-quickstart*
+>
+  require("dap-core").setup()
+  require("dap-core").launch({ type = "debugpy", program = "${file}" })
+<
+装上就有的命令：`:DapCoreInfo`、`:DapCoreUI open`、`:DapCoreUI enable`。
+不想让 plugin/ 生效：`let g:dap_core_no_load = 1`。
+
+Python 用户可以直接用发行版助手（自动找 venv、读 .vscode/launch.json）：
+>
+  require("dap-pytools").setup()      " examples/pytools
+<
+==============================================================================
+3. core API                                                      *dap-core-api*
+
+所有函数都返回纯数据，可以直接 JSON 化。
+
+  `M.setup(opts)`           初始化；重复调用是"重建"（断点会清空）
+  `M.reconfigure(opts)`     改参数但不重建（断点、会话、监听器都留着）
+  `M.apply(intent)`         唯一写入口，见 |dap-core-intents|
+  `M.snapshot()`            唯一读入口（sessions / breakpoints / watches / ...）
+  `M.query(name, args, cb)` 只读的 adapter 往返，cb(err, result)
+  `M.on(event, fn)`         订阅事件，返回取消订阅函数
+
+会话：`M.session([id])`、`M.sessions()`、`M.restart()`、`M.stop(reason)`。
+断点：`M.register_breakpoint_kind(name, desc)`、`M.save_breakpoints(path)`、
+`M.load_breakpoints(path)`、`M.run_to_cursor(line)`、`M.set_variable(args, cb)`。
+监视：`M.watches()`、`M.add_watch(expr)`、`M.remove_watch(id)`、`M.refresh_watches()`。
+配置：`M.launch(target)`、`M.configurations()`、`M.compounds()`、`M.inputs()`、
+`M.register_adapter(def)`、`M.adapters()`、`M.schema_for(type, request)`、
+`M.config_fields(...)`、`M.default_configuration(filetype)`。
+日志：`M.log({ level = ..., path = ... })`。
+
+==============================================================================
+4. 意图（intent）与事件                                      *dap-core-intents*
+
+意图是 `{ type = "...", ...参数 }` 的普通表；参数契约在
+`require("dap-core.intent").REQUIRED`，UI/AI 的工具描述从这一份派生。
+
+  session.*      launch / launch_compound / stop / restart / pause / resume /
+                 step{kind} / focus / request / run_to_cursor
+  breakpoint.*   add / add_at / toggle_at / patch / remove / enable / disable /
+                 data_info
+  config.*       add / remove / set_input / add_input / add_compound /
+                 set_filetype / schema
+  watch.*        add / remove / toggle / clear
+  variable.set / expression.set
+
+apply 返回 `(result, err)`；err.code 是稳定字符串（`invalid_config`、
+`not_stopped`、`unsupported`、`kind_not_applicable`、`unknown_tool` ...），
+err.detail 里带上下文。core 从不猜：表达不了就报错。
+
+主要事件（全部带 session_id，除非明显无关）：`session.starting` /
+`session.started` / `session.stopped` / `session.continued` / `session.exited` /
+`session.terminated` / `session.closed` / `session.output` / `session.thread` /
+`breakpoint.added|removed|updated|patched` / `breakpoint.verified` /
+`variable.changed` / `watch.*` / `config.*` / `progress.start|update|end`。
+
+==============================================================================
+5. 断点类型扩展                                                *dap-core-kinds*
+
+一个断点类型 = 三件"数据"（不是继承）：
+
+  1. 位置怎么描述（position: source|none，scope: buffer|global）
+  2. 怎么变成 adapter 的请求载荷（encode / payload / request）
+  3. 怎么从编辑器锚点解析出来（from_anchor / matches）
+
+>
+  core.register_breakpoint_kind("assert", {
+    label = "Assert 断点", position = "source", scope = "buffer",
+    request = "setBreakpoints", order = 15,
+    persist = { "source", "line", "expression" },
+    required = { "source", "line", "expression" },
+    from_anchor = function(anchor) ... end,
+    encode = function(bp) ... end,
+    available = function(caps) ... end,   -- 可选
+    batch = true,                          -- 可选：响应不逐条对应
+    payload = function(entries, opts) ... end, -- 可选：整组载荷
+  })
+<
+内置类型：source(10) / assert 示例(15) / column(20) / function(30) /
+data(35) / instruction(45) / exception(40)。完整例子见
+`examples/assert-kind/`：不 require core 内部模块，只用公开 API。
+
+==============================================================================
+6. UI（dap-ui）                                                    *dap-core-ui*
+>
+  require("dap-ui").setup({ inline = { enabled = true } })
+  require("dap-ui").keymaps()          " F5/F9/F10/F11/S-F11/<leader>du
+  :DapCoreUI open
+<
+面板是一个 scratch buffer：栈 / 断点 / 监视 / 会话 / 模块 / 输出 六个 section，
+`<Tab>` 切换，`e` 编辑（条件、监视、变量），`d` 数据断点，`C` 折叠全部，
+`a` 加监视，`c` 清空输出，`q` 关。
+
+独立部件：`dap-ui.signs`（断点 extmark）、`dap-ui.stopped`（停住行高亮）、
+`dap-ui.hover`（光标求值）、`dap-ui.inline`（行内变量值）、
+`dap-ui.terminal`（runInTerminal 的 nvim 终端）、`dap-ui.prompt`（多字段表单）。
+
+==============================================================================
+7. AI（dap-ai）                                                    *dap-core-ai*
+
+这一层不接模型：它只把 core 的状态压成文本、把意图表变成工具描述。
+>
+  local ai = require("dap-ai")
+  ai.setup()
+  print(ai.context())             " 当前现场的紧凑文本
+  ai.call("breakpoint_add_at", { path = "a.py", line = 3 })
+<
+工具名是意图名的点号换成下划线；`ai.tools()` 给 schema，`ai.describe()` 给人看。
+接 MCP/HTTP 只需要一个薄适配层，例子见 `examples/mcp/`。
+
+==============================================================================
+8. adapter 与 launch.json                                     *dap-core-adapters*
+
+内置描述符：debugpy(python) / delve(go) / lldb / codelldb(rust,cpp) /
+netcoredbg(csharp) / jdtls(java)。它们只描述"怎么启动"，不负责安装。
+
+`${...}` 变量：workspaceFolder / file / relativeFile / fileBasename /
+fileBasenameNoExtension / fileDirname / fileExtname / env:NAME / input:ID。
+`${command:}` 不支持（故意：那是 VS Code 的扩展点）。
+
+launch.json：`require("dap-ext.launchjson")` 支持注释与尾逗号、compounds、inputs、
+`pathMappings`；`launchjson.discover()` 向上找 `.vscode/launch.json`。
+
+==============================================================================
+9. 测试与贡献                                                *dap-core-testing*
+
+>
+  scripts/test.sh            " 单测 + 全部集成
+  scripts/test.sh unit       " 只跑单测（luajit，不需要 nvim）
+  scripts/test.sh python     " 只跑名字含 python 的集成
+<
+分层测试：格式化成一行字符串的纯函数（tree/render/context/schema）先单测；
+真 adapter（debugpy）只用来证明"协议这条路走得通"。
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

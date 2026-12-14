@@ -105,9 +105,9 @@ local META = {
 		},
 	},
 	["session.step"] = {
-		desc = '单步；kind = "next" | "stepIn" | "stepOut" | "stepBack"。',
+		desc = '单步；kind = "next" | "stepIn" | "stepOut" | "stepBack" | "reverseContinue"（后两个需要 adapter 支持）。',
 		params = {
-			kind = { type = "string", desc = "next|stepIn|stepOut|stepBack" },
+			kind = { type = "string", desc = "next|stepIn|stepOut|stepBack|reverseContinue" },
 			session_id = { type = "string", desc = "会话 id" },
 			thread_id = { type = "integer", desc = "线程 id" },
 		},
@@ -138,6 +138,14 @@ local META = {
 	["watch.toggle"] = {
 		desc = "启用/停用监视表达式（停用会清掉上次结果）。",
 		params = { id = { type = "string", desc = "watch id" } },
+	},
+	["breakpoint.data_info"] = {
+		desc = "问 adapter 某个变量能否作为数据断点目标（返回 dataId，配合 kind=data 的断点使用）。",
+		params = {
+			variables_reference = { type = "integer", desc = "变量所在容器的 variablesReference" },
+			name = { type = "string", desc = "变量名（支持 a.b 这类子路径）" },
+			frame_id = { type = "integer", desc = "栈帧 id，可选" },
+		},
 	},
 	["watch.clear"] = {
 		desc = "清空所有监视表达式。",

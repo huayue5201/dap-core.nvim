@@ -8,6 +8,8 @@
 local Err = require("dap-core.error")
 local util = require("dap-core.util")
 
+local Caps = require("dap-core.capabilities")
+
 local M = {}
 
 --- intent 的静态校验：未知 type 立即失败，未知字段不做猜测
@@ -45,6 +47,21 @@ local REQUIRED = {
 	["watch.remove"] = { "id" },
 	["watch.toggle"] = { "id" },
 	["watch.clear"] = {},
+	["breakpoint.data_info"] = { "variables_reference", "name" },
+}
+
+-- 单步的种类就是 DAP 的命令名，不做别名映射（错的名字早报错比猜好）
+local STEP_KINDS = {
+	next = true,
+	stepIn = true,
+	stepOut = true,
+	stepBack = true,
+	reverseContinue = true,
+}
+
+local STEP_CAPABILITY = {
+	stepBack = "step_back",
+	reverseContinue = "reverse_continue",
 }
 
 -- 参数契约也公开：UI/AI 的工具描述从这一份派生，不另立真相源
@@ -136,8 +153,9 @@ function M.apply(ctx, intent)
 		end
 	end
 
-	-- 只有断点类 intent 需要断点框架；配置/会话类 intent 不要求它存在
-	if intent.type:sub(1, 11) == "breakpoint." then
+	-- 只有断点类 intent 需要断点框架；配置/会话类 intent 不要求它存在。
+	-- breakpoint.data_info 只是问 adapter 一句话，不碰 store。
+	if intent.type:sub(1, 11) == "breakpoint." and intent.type ~= "breakpoint.data_info" then
 		if type(ctx.breakpoints) ~= "table" or ctx.breakpoints.store == nil then
 			return nil, Err.new("invalid_context", "breakpoint intents need ctx.breakpoints")
 		end
@@ -312,11 +330,62 @@ function M.apply(ctx, intent)
 		if not tid then
 			return nil, Err.new("no_thread", "session has no thread to step", { session_id = target.id })
 		end
+		if not STEP_KINDS[intent.kind] then
+			return nil,
+				Err.new("invalid_kind", "unknown step kind", {
+					kind = intent.kind,
+					kinds = { "next", "stepIn", "stepOut", "stepBack", "reverseContinue" },
+				})
+		end
+		local cap = STEP_CAPABILITY[intent.kind]
+		if cap and target.caps and target.caps:known() and not target.caps:supports(cap) then
+			return nil,
+				Err.new("unsupported", "adapter does not support this step kind", {
+					capability = Caps.ALIAS[cap] or cap,
+					kind = intent.kind,
+				})
+		end
 		local ok, err = target:step(intent.kind, tid)
 		if ok == nil and err then
 			return nil, err
 		end
 		return { session_id = target.id, thread_id = tid, kind = intent.kind }
+	elseif intent.type == "breakpoint.data_info" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		if target.caps and target.caps:known() and not target.caps:supports("data_breakpoints") then
+			return nil,
+				Err.new("unsupported", "adapter does not support data breakpoints", {
+					capability = "supportsDataBreakpoints",
+				})
+		end
+		local done, err = false, nil
+		target:data_breakpoint_info({
+			variables_reference = intent.variables_reference,
+			name = intent.name,
+			frame_id = intent.frame_id,
+		}, function(request_err, body)
+			done, err = true, request_err
+			if request_err then
+				return
+			end
+			-- adapter 说 dataId 为 nil 就是这个变量做不了数据断点，不是错误
+			body = body or {}
+			ctx.bus:emit("breakpoint.data_info", {
+				session_id = target.id,
+				name = intent.name,
+				data_id = body.dataId,
+				description = body.description,
+				access_types = body.accessTypes,
+				can_persist = body.canPersist,
+			})
+		end)
+		if err then
+			return nil, err
+		end
+		return { requested = done, session_id = target.id, name = intent.name, pending = not done }
 	elseif intent.type == "variable.set" then
 		local target, perr = pick_session(ctx, intent.session_id)
 		if not target then

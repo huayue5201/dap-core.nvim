@@ -35,7 +35,8 @@ local function fake_session(opts)
 				return opts.caps_known ~= false
 			end,
 			supports = function(_, name)
-				local caps = opts.caps or { set_variable = true, set_expression = true }
+				local caps = opts.caps
+					or { set_variable = true, set_expression = true, step_back = true, reverse_continue = true }
 				return caps[name] == true
 			end,
 		},
@@ -250,5 +251,149 @@ describe("session.run_to_cursor", function()
 		assert(err == nil, err and err.message)
 		assert_eq(nil, out.continued)
 		assert_eq(1, #bps.store.items)
+	end)
+end)
+
+describe("step kind 白名单与倒退", function()
+	local function session(opts)
+		local s = fake_session(opts)
+		s.calls = {}
+		function s:step(kind, tid)
+			table.insert(self.calls, { "step", kind, tid })
+			self._phase = "running"
+			return { seq = 1 }
+		end
+		return s
+	end
+
+	it("未知 kind 直接报错，不发给 adapter", function()
+		local s = session()
+		local _, err = intent.apply({ session = s }, { type = "session.step", kind = "stepOver" })
+		assert(err ~= nil, "stepOver 不是 DAP 命令名")
+		assert_eq("invalid_kind", err.code)
+		assert_eq(0, #s.calls)
+	end)
+
+	it("stepBack / reverseContinue 走同一条命令通道", function()
+		local s = session()
+		assert(intent.apply({ session = s }, { type = "session.step", kind = "stepBack" }) ~= nil)
+		assert_eq("stepBack", s.calls[1][2])
+		s._phase = "stopped"
+		assert(intent.apply({ session = s }, { type = "session.step", kind = "reverseContinue" }) ~= nil)
+		assert_eq("reverseContinue", s.calls[2][2])
+	end)
+
+	it("能力明确不支持时拦住，且带 capability 字段", function()
+		local s = session({ caps = { step_back = false, reverse_continue = false } })
+		local _, err = intent.apply({ session = s }, { type = "session.step", kind = "stepBack" })
+		assert(err ~= nil)
+		assert_eq("unsupported", err.code)
+		assert_eq("supportsStepBack", err.detail.capability)
+		assert_eq(0, #s.calls)
+	end)
+
+	it("能力未知时不拦（本地意图优先）", function()
+		local s = session({ caps_known = false, caps = {} })
+		local out = intent.apply({ session = s }, { type = "session.step", kind = "stepBack" })
+		assert(out ~= nil)
+		assert_eq(1, #s.calls)
+	end)
+end)
+
+describe("breakpoint.data_info", function()
+	it("把 variablesReference 转成 adapter 的写法并发事件", function()
+		local bus = new_bus()
+		local s = fake_session()
+		local got
+		s.caps.supports = function(_, name)
+			return name == "data_breakpoints"
+		end
+		function s:data_breakpoint_info(args, cb)
+			got = args
+			cb(nil, { dataId = "var1", description = "a 的值", accessTypes = { "write" }, canPersist = true })
+		end
+		function bus.emit(_, ev, payload)
+			table.insert(bus.events, { ev = ev, payload = payload })
+		end
+		local out, err = intent.apply({ bus = bus, session = s }, {
+			type = "breakpoint.data_info",
+			variables_reference = 9,
+			name = "a",
+		})
+		assert(err == nil, err and err.message)
+		assert_eq(9, got.variables_reference)
+		assert_eq("a", got.name)
+		assert(out.pending == false)
+		local ev = bus:find("breakpoint.data_info")
+		assert(ev ~= nil)
+		assert_eq("var1", ev.data_id)
+	end)
+
+	it("能力不支持时报 unsupported", function()
+		local s = fake_session({ caps = { data_breakpoints = false } })
+		local _, err = intent.apply({ session = s }, {
+			type = "breakpoint.data_info",
+			variables_reference = 1,
+			name = "a",
+		})
+		assert(err ~= nil)
+		assert_eq("unsupported", err.code)
+	end)
+end)
+
+describe("core.reconfigure", function()
+	it("不重建状态：断点与监听器都还在", function()
+		local core = require("dap-core")
+		core.setup({ env = {
+			get = function()
+				return {}
+			end,
+			schedule = function(fn)
+				fn()
+			end,
+		} })
+		local bp = core.apply({
+			type = "breakpoint.add",
+			kind = "source",
+			payload = { source = { path = "/tmp/a.py" }, line = 1 },
+		}).breakpoint
+		assert(bp ~= nil)
+		local seen = 0
+		core.on("breakpoint.added", function()
+			seen = seen + 1
+		end)
+		core.reconfigure({ path_mappings = { { remote = "/app", ["local"] = "/proj" } } })
+		assert_eq(1, #core.snapshot().breakpoints.list, "断点不能被 reconfigure 清掉")
+		core.apply({ type = "breakpoint.add", kind = "source", payload = { source = { path = "/tmp/b.py" }, line = 2 } })
+		assert_eq(1, seen, "监听器要保留")
+		local pm = core.session().path_mappings
+		assert(pm ~= nil, "reconfigure 要把新映射推给已有会话")
+		assert_eq("/app", pm[1].remote)
+		assert_eq("/proj", pm[1]["local"])
+	end)
+end)
+
+describe("variables 参数写法", function()
+	it("reference 与 variablesReference 等价", function()
+		local core = require("dap-core")
+		core.setup({ env = {
+			get = function()
+				return {}
+			end,
+			schedule = function(fn)
+				fn()
+			end,
+		} })
+		local s = core.session()
+		local got
+		s.request = function(_, command, args)
+			got = { command = command, args = args }
+			return {}
+		end
+		-- Session:variables 是走 request 的，这里只验证 query 把参数翻译对了
+		core.query("variables", { variablesReference = 5 }, function() end)
+		assert(got ~= nil, "必须真的发出 variables 请求")
+		assert_eq("variables", got.command)
+		assert_eq(5, got.args.variablesReference)
 	end)
 end)

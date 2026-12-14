@@ -122,10 +122,13 @@ describe("dap-ui.panel.tree", function()
 				{ id = 2, kind = "source", enabled = false, payload = { source = { path = "/a.py" }, line = 9 } },
 			},
 		})
-		assert_eq(2, #rows)
-		assert_eq("breakpoint", rows[1].kind)
-		assert_eq("a.py:6  [if x > 1]", rows[1].text)
-		assert_eq("DapCoreMuted", rows[2].hl)
+		-- 一个文件头 + 两个断点
+		assert_eq(3, #rows)
+		assert_eq("file", rows[1].kind)
+		assert_eq("a.py  (2)", rows[1].text)
+		assert_eq("breakpoint", rows[2].kind)
+		assert_eq("a.py:6  [if x > 1]", rows[2].text)
+		assert_eq("DapCoreMuted", rows[3].hl)
 	end)
 
 	it("lines 带缩进和折叠符", function()
@@ -133,7 +136,8 @@ describe("dap-ui.panel.tree", function()
 			section = "breakpoints",
 			breakpoints = { { id = 1, kind = "source", payload = { source = { path = "/a.py" }, line = 2 } } },
 		})
-		assert_eq("  a.py:2", lines[1].text)
+		assert_eq("a.py  (1)", lines[1].text)
+		assert_eq("    a.py:2", lines[2].text, "断点在文件头下缩进一层")
 	end)
 end)
 
@@ -183,5 +187,57 @@ describe("模块 section", function()
 	it("空列表给提示而不是空白", function()
 		local rows = Tree.module_rows({ modules = { mode = "sources", list = {} } })
 		assert_eq("empty", rows[1].kind)
+	end)
+end)
+
+describe("会话 section", function()
+	local Tree = require("dap-ui.panel.tree")
+
+	it("活跃会话带 ●，子会话标出来", function()
+		local rows = Tree.rows({
+			section = "sessions",
+			sessions = {
+				{ id = "s1", adapter = { type = "debugpy" }, phase = "stopped" },
+				{ id = "s2", adapter = { type = "debugpy" }, phase = "running", parent_id = "s1" },
+			},
+		})
+		assert_eq(2, #rows)
+		assert(rows[1].text:find("●", 1, true) ~= nil)
+		assert(rows[1].text:find("stopped", 1, true) ~= nil)
+		assert(rows[2].text:find("子会话", 1, true) ~= nil)
+		assert_eq("DapCoreMuted", rows[2].hl)
+	end)
+
+	it("空会话列表给一行提示", function()
+		local rows = Tree.rows({ section = "sessions", sessions = {} })
+		assert_eq(1, #rows)
+		assert_eq("empty", rows[1].kind)
+	end)
+end)
+
+describe("变量分页", function()
+	local Tree = require("dap-ui.panel.tree")
+
+	it("has_more 时追加一行「加载更多」", function()
+		local rows = Tree.rows({
+			section = "stack",
+			threads = { { id = 1, name = "main" } },
+			selected_thread = 1,
+			frames = { { id = 10, name = "f", line = 1 } },
+			selected_frame = 10,
+			scopes = { { name = "Locals", variablesReference = 5 } },
+			expanded = { ["scope:10:Locals"] = true },
+			vars = { [5] = { { name = "a", value = "1", variablesReference = 0 } } },
+			pages = { [5] = { has_more = true, size = 100 } },
+		})
+		local more
+		for _, r in ipairs(rows) do
+			if r.kind == "more" then
+				more = r
+			end
+		end
+		assert(more ~= nil, "应该有一行加载更多")
+		assert_eq(5, more.ref)
+		assert(more.text:find("100", 1, true) ~= nil)
 	end)
 end)

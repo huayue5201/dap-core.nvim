@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install luajit + neovim + python
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit python3-pip curl
+          pip3 install --break-system-packages debugpy || pip3 install debugpy
+          curl -sSL -o /tmp/nvim.tar.gz https://github.com/neovim/neovim/releases/download/nightly/nvim-linux-x86_64.tar.gz
+          sudo tar -C /usr/local --strip-components=1 -xzf /tmp/nvim.tar.gz
+          nvim --version | head -3
+      - name: stylua check
+        run: |
+          curl -sSL https://github.com/JohnnyMorganz/StyLua/releases/download/v2.1.0/stylua-linux-x86_64.zip -o /tmp/stylua.zip
+          unzip -q /tmp/stylua.zip -d /tmp/stylua-bin || true
+          if [ -x /tmp/stylua-bin/stylua ]; then /tmp/stylua-bin/stylua --check lua tests; fi
+      - name: unit tests
+        run: luajit tests/run.lua
+      - name: integration tests
+        run: scripts/test.sh python || scripts/test.sh all

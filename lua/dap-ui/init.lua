@@ -58,6 +58,40 @@ function M.panel()
 	return panel
 end
 
+--- 输出独立窗口（宽屏下栈和输出并排）。再调一次关掉。
+function M.console_window(opts)
+	return panel and panel.open_console_window(opts)
+end
+
+function M.close_console_window()
+	return panel and panel.close_console_window()
+end
+
+--- 面板上的"执行/查询"入口（都走 core.query，结果落到输出 section）。
+function M.data_breakpoint(row)
+	return panel and panel.data_breakpoint(row)
+end
+
+function M.exception_info()
+	return panel and panel.exception_info()
+end
+
+function M.goto_targets(line)
+	return panel and panel.goto_targets(line)
+end
+
+function M.completions(text)
+	return panel and panel.completions(text)
+end
+
+function M.disassemble()
+	return panel and panel.disassemble()
+end
+
+function M.read_memory(reference, offset, count)
+	return panel and panel.read_memory(reference, offset, count)
+end
+
 --- 打开面板并看模块列表（mode = "modules" | "sources"）。
 function M.show_modules(mode)
 	local p = panel
@@ -390,6 +424,18 @@ function M.commands()
 			end
 		elseif sub == "config" then
 			require("dap-ui.launch").pick_and_edit({ run = false })
+		elseif sub == "console-win" then
+			M.console_window({ position = args.fargs[2], size = tonumber(args.fargs[3]) })
+		elseif sub == "exception-info" then
+			M.exception_info()
+		elseif sub == "goto" then
+			M.goto_targets(tonumber(args.fargs[2]))
+		elseif sub == "completions" then
+			M.completions(args.fargs[2])
+		elseif sub == "disasm" then
+			M.disassemble()
+		elseif sub == "memory" then
+			M.read_memory(args.fargs[2], tonumber(args.fargs[3]), tonumber(args.fargs[4]))
 		elseif sub == "modules" then
 			M.show_modules(args.fargs[2])
 		elseif sub == "repl" then
@@ -413,6 +459,12 @@ function M.commands()
 				"hover",
 				"repl",
 				"modules",
+				"console-win",
+				"exception-info",
+				"goto",
+				"completions",
+				"disasm",
+				"memory",
 				"exceptions",
 				"edit",
 				"launch",

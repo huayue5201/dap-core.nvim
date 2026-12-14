@@ -182,6 +182,17 @@ function M.rows(st)
 				vars_rows(v.variablesReference, depth + 1, node_id)
 			end
 		end
+		local page = st.pages and st.pages[ref]
+		if page and page.has_more then
+			push({
+				id = parent_id .. ":more",
+				kind = "more",
+				depth = depth,
+				text = "… 加载更多（已有 " .. tostring(page.size or #vars) .. " 个）",
+				hl = "DapCoreMuted",
+				ref = ref,
+			})
+		end
 	end
 
 	local section = st.section or "stack"
@@ -217,6 +228,26 @@ function M.rows(st)
 				text = text,
 				hl = hl,
 				watch = w,
+			})
+		end
+	end
+
+	if section == "sessions" then
+		local list = st.sessions or {}
+		if #list == 0 then
+			push({ id = "sessions:empty", kind = "empty", depth = 0, text = "（没有会话）", hl = "DapCoreMuted" })
+		end
+		for i, sess in ipairs(list) do
+			local adapter = sess.adapter and (sess.adapter.name or sess.adapter.type) or "?"
+			local label = adapter .. "  " .. tostring(sess.phase or "?") .. (sess.parent_id and "  (子会话)" or "")
+			local is_active = i == 1
+			push({
+				id = "session:" .. tostring(sess.id),
+				kind = "session",
+				depth = 0,
+				text = (is_active and "● " or "  ") .. label,
+				hl = is_active and "DapCoreSelected" or "DapCoreMuted",
+				node = sess,
 			})
 		end
 	end
@@ -301,34 +332,61 @@ function M.rows(st)
 		end
 	end
 
-	for _, bp in ipairs(section == "breakpoints" and (st.breakpoints or {}) or {}) do
-		local ok, text = pcall(function()
-			local p = bp.payload or {}
-			local src = p.source or {}
-			local where = src.path and (basename(src.path) .. ":" .. tostring(p.line or "?")) or "?"
-			local flags = {}
-			if bp.enabled == false then
-				table.insert(flags, "disabled")
+	if section == "breakpoints" then
+		local bp_render = function(bp)
+			local ok, text = pcall(function()
+				local p = bp.payload or {}
+				local src = p.source or {}
+				local where = src.path and (basename(src.path) .. ":" .. tostring(p.line or "?")) or tostring(bp.kind)
+				local flags = {}
+				if bp.enabled == false then
+					table.insert(flags, "disabled")
+				end
+				if p.condition and p.condition ~= "" then
+					table.insert(flags, "if " .. p.condition)
+				end
+				if p.hit_condition and p.hit_condition ~= "" then
+					table.insert(flags, "hit " .. p.hit_condition)
+				end
+				if p.log_message and p.log_message ~= "" then
+					table.insert(flags, "log")
+				end
+				return where .. (#flags > 0 and ("  [" .. table.concat(flags, ", ") .. "]") or "")
+			end)
+			return ok and text or tostring(bp.kind)
+		end
+
+		-- 按文件分组：断点多了平铺很难找。组顺序沿用 store 的顺序，同文件的本来就相邻。
+		local groups, order = {}, {}
+		for _, bp in ipairs(st.breakpoints or {}) do
+			local path = bp.payload and bp.payload.source and bp.payload.source.path or "（无文件）"
+			if not groups[path] then
+				groups[path] = {}
+				order[#order + 1] = path
 			end
-			if p.condition and p.condition ~= "" then
-				table.insert(flags, "if " .. p.condition)
+			table.insert(groups[path], bp)
+		end
+		for _, path in ipairs(order) do
+			local list = groups[path]
+			push({
+				id = "bpfile:" .. path,
+				kind = "file",
+				depth = 0,
+				text = basename(path) .. "  (" .. tostring(#list) .. ")",
+				hl = "DapCoreFile",
+				path = path,
+			})
+			for _, bp in ipairs(list) do
+				push({
+					id = "bp:" .. tostring(bp.id),
+					kind = "breakpoint",
+					depth = 1,
+					text = bp_render(bp),
+					hl = bp.enabled == false and "DapCoreMuted" or "DapCoreBreakpointRow",
+					node = bp,
+				})
 			end
-			if p.hit_condition and p.hit_condition ~= "" then
-				table.insert(flags, "hit " .. p.hit_condition)
-			end
-			if p.log_message and p.log_message ~= "" then
-				table.insert(flags, "log")
-			end
-			return where .. (#flags > 0 and ("  [" .. table.concat(flags, ", ") .. "]") or "")
-		end)
-		push({
-			id = "bp:" .. tostring(bp.id),
-			kind = "breakpoint",
-			depth = 0,
-			text = ok and text or tostring(bp.kind),
-			hl = bp.enabled == false and "DapCoreMuted" or "DapCoreBreakpointRow",
-			node = bp,
-		})
+		end
 	end
 
 	return rows
@@ -372,7 +430,13 @@ function M.prefix(row)
 	if row.kind == "console" then
 		return ""
 	end
-	if row.kind == "loading" or row.kind == "error" or row.kind == "muted" then
+	if
+		row.kind == "loading"
+		or row.kind == "error"
+		or row.kind == "muted"
+		or row.kind == "empty"
+		or row.kind == "file"
+	then
 		return indent
 	end
 	return indent .. "  "

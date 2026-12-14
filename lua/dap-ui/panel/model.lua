@@ -26,6 +26,8 @@ function M.new(core)
 		selected_frame = nil,
 		loading = {},
 		console = {},
+		-- 变量分页：ref -> { has_more, size }
+		pages = {},
 		-- 模块 section：adapter 给的扁平列表，切 section 时才问
 		modules = nil,
 		modules_mode = "modules",
@@ -79,6 +81,7 @@ function Model:reset(opts)
 	self._gen = self._gen + 1
 	self.frames, self.scopes = nil, nil
 	self.vars = {}
+	self.pages = {}
 	self.expanded = {}
 	self.loading = {}
 	if not opts.keep_thread then
@@ -109,6 +112,7 @@ function Model:on_stopped(payload)
 	self._gen = self._gen + 1
 	self.frames, self.scopes = nil, nil
 	self.vars = {}
+	self.pages = {}
 	self.expanded = {}
 	self.selected_frame = nil
 	self.selected_thread = payload and payload.thread_id or self.selected_thread
@@ -208,13 +212,24 @@ function Model:toggle(node_id, ref)
 	end
 end
 
+--- 一次拉多少。adapter 不支持分页时会忽略 start/count 直接全给，结果一样。
+local PAGE_SIZE = 100
+
 function Model:ensure_vars(ref, opts)
+	opts = opts or {}
 	local gen = self._gen
+	local append = opts.append == true
+	local start = 0
+	if append then
+		start = #(self.vars[ref] or {})
+	end
 	self.loading[ref] = true
 	-- 注意 core.query 的入参名是 reference（不是 DAP 的 variablesReference）
-	local args = { reference = ref }
-	for k, v in pairs(opts or {}) do
-		args[k] = v
+	local args = { reference = ref, start = start, count = PAGE_SIZE }
+	for k, v in pairs(opts) do
+		if k ~= "append" then
+			args[k] = v
+		end
 	end
 	self.core.query("variables", args, function(err, vars)
 		if gen ~= self._gen then
@@ -222,12 +237,56 @@ function Model:ensure_vars(ref, opts)
 		end
 		self.loading[ref] = nil
 		if err then
-			self.vars[ref] = { error = tostring(err.message or err) }
+			if append then
+				-- 追加失败不要毁掉已经拿到的那些
+				self.pages[ref] = { has_more = false, size = start, error = tostring(err.message or err) }
+			else
+				self.vars[ref] = { error = tostring(err.message or err) }
+			end
 		else
-			self.vars[ref] = vars or {}
+			vars = vars or {}
+			if append then
+				local cur = self.vars[ref] or {}
+				for _, v in ipairs(vars) do
+					cur[#cur + 1] = v
+				end
+				self.vars[ref] = cur
+			else
+				self.vars[ref] = vars
+			end
+			local size = start + #vars
+			-- 只有"正好拉满一页"才认为后面还有；少一个就是到底了
+			self.pages[ref] = { has_more = #vars >= PAGE_SIZE, size = size }
 		end
 		self:_changed()
 	end)
+end
+
+--- 拉下一页（面板里的"加载更多"行走这里）。
+function Model:load_more(ref)
+	if self.loading[ref] then
+		return
+	end
+	if not (self.pages[ref] and self.pages[ref].has_more) then
+		return
+	end
+	self:ensure_vars(ref, { append = true })
+end
+
+--- 当前选中的帧对象（执行入口需要 instructionPointer 之类的字段，光有 id 不够）。
+function Model:selected_frame_node()
+	for _, f in ipairs(self.frames or {}) do
+		if f.id == self.selected_frame then
+			return f
+		end
+	end
+	return nil
+end
+
+--- 折叠所有变量（保留线程/帧选择）。
+function Model:collapse_all()
+	self.expanded = {}
+	self:_changed()
 end
 
 --- 重新读当前作用域/变量的值（刷新按钮用）。
@@ -339,6 +398,8 @@ function Model:view_state(snap)
 		watches = snap and snap.watches and snap.watches.list or {},
 		console = self.console,
 		modules = self.modules,
+		pages = self.pages,
+		sessions = snap and snap.sessions or {},
 		section = self.section,
 		phase = session and session.phase,
 	}

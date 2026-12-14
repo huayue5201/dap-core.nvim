@@ -23,6 +23,50 @@ local ctx = nil
 
 ---@param opts { env:table?, caps:table?, request_timeout:integer?, log:table?, configurations:table[]?, inputs:table?, workspace_folder:string?, file:string? }
 ---@return table ctx
+--- 改配置但不重建状态（断点、会话、监听器都留着）。
+--- 与 setup 的区别：setup 是"从零开始"，reconfigure 是"换参数"。
+---@param opts table 与 setup 同名参数的一个子集
+function M.reconfigure(opts)
+	opts = opts or {}
+	if not ctx then
+		return M.setup(opts)
+	end
+	if opts.env then
+		env_mod.configure(opts.env)
+	end
+	if opts.log then
+		log.configure(opts.log)
+	end
+	if opts.configurations then
+		for _, c in ipairs(opts.configurations) do
+			ctx.configs:add(c)
+		end
+	end
+	if opts.inputs then
+		for name, v in pairs(opts.inputs) do
+			if type(v) == "table" and (v.type or v.id) then
+				ctx.configs:add_input(name, v)
+			else
+				ctx.configs:set_input(name, v)
+			end
+		end
+	end
+	if opts.path_mappings ~= nil or opts.pathMappings ~= nil then
+		ctx.path_mappings = opts.path_mappings or opts.pathMappings
+		for _, s in pairs(ctx.sessions) do
+			s.path_mappings = ctx.path_mappings
+		end
+	end
+	if opts.request_timeout ~= nil then
+		ctx.opts.request_timeout = opts.request_timeout
+		for _, s in pairs(ctx.sessions) do
+			s.request_timeout = opts.request_timeout
+		end
+	end
+	ctx.bus:emit("core.reconfigured", { keys = opts })
+	return ctx
+end
+
 function M.setup(opts)
 	opts = opts or {}
 	env_mod.configure(opts.env)
@@ -443,7 +487,9 @@ function M.query(name, args, cb)
 	elseif name == "scopes" then
 		return s:scopes(args.frame_id, cb)
 	elseif name == "variables" then
-		local reference = type(args) == "number" and args or args.reference
+		-- 两种写法都收：UI 习惯 reference，DAP 原文是 variablesReference
+		local reference = type(args) == "number" and args
+			or (type(args) == "table" and (args.reference or args.variablesReference))
 		local opts
 		if type(args) == "table" and (args.start or args.count or args.filter) then
 			opts = { start = args.start, count = args.count, filter = args.filter }
@@ -471,6 +517,12 @@ function M.query(name, args, cb)
 		return s:disassemble(args, cb)
 	elseif name == "read_memory" then
 		return s:read_memory(args, cb)
+	elseif name == "data_breakpoint_info" then
+		return s:data_breakpoint_info({
+			variables_reference = args.variables_reference or args.variablesReference,
+			name = args.name,
+			frame_id = args.frame_id or args.frameId,
+		}, cb)
 	elseif name == "breakpoint_locations" then
 		return s:breakpoint_locations(args, cb)
 	elseif name == "evaluate" then

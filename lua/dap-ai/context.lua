@@ -78,8 +78,13 @@ function M.frames_text(frames, opts)
 		return nil
 	end
 	local max = opts.max or 3
-	local lines = { "栈 (共 " .. #frames .. " 帧" .. (#frames > max and ("，只列前 " .. max) or "") .. "):" }
-	for i = 1, math.min(#frames, max) do
+	local offset = opts.offset or 0
+	local first = math.min(offset + 1, #frames)
+	local last = math.min(offset + max, #frames)
+	local lines = {
+		"栈 (共 " .. #frames .. " 帧" .. (last < #frames and ("，只列 " .. first .. "-" .. last) or "") .. "):",
+	}
+	for i = first, last do
 		local f = frames[i]
 		local args = type(f.args) == "table" and f.args or nil
 		local sig = tostring(f.name or "?")
@@ -108,10 +113,18 @@ function M.vars_text(scope_name, vars, opts)
 		return nil
 	end
 	local max = opts.max or 10
+	local offset = opts.offset or 0
+	local first = math.min(offset + 1, #vars)
+	local last = math.min(offset + max, #vars)
 	local lines = {
-		(scope_name or "变量") .. " (" .. #vars .. " 个" .. (#vars > max and ("，只列前 " .. max) or "") .. "):",
+		(scope_name or "变量")
+			.. " ("
+			.. #vars
+			.. " 个"
+			.. (last < #vars and ("，只列 " .. first .. "-" .. last) or "")
+			.. "):",
 	}
-	for i = 1, math.min(#vars, max) do
+	for i = first, last do
 		local v = vars[i]
 		local value = M.compact(v.value, opts.max_value or M.MAX_VALUE)
 		local ref = v.variables_reference or v.variablesReference
@@ -231,6 +244,31 @@ function M.join(parts, opts)
 end
 
 --- 给模型的最后一行提示：读可以随便读，写只能走 intent。
+--- 提示模板：不是"自动干活"，而是把"该怎么问"写死，避免每次手搓 prompt。
+M.PROMPTS = {
+	explain_stop = "当前程序停在这里。请只用下面的现场信息回答：为什么停住、当前状态是否异常、下一步该看哪个变量或哪一行。不要猜没给出的值。\n\n",
+	summarize = "把下面的调试现场压缩成 5 行以内的结论：在哪里、为什么停、可疑点、建议的下一步。\n\n",
+	propose_breakpoints = "根据下面的代码位置与现有断点，给出最多 3 个值得加断点的位置，说明每个位置要回答什么问题。只给行号与理由。\n\n",
+	fix_hint = "下面是一次失败（错误消息 + 现场）。请给出最可能的原因和一条可验证的检查动作（例如求值哪个表达式）。\n\n",
+}
+
+--- 取一个模板（未知名字返回 nil，不抛错）。
+function M.prompt(name)
+	return M.PROMPTS[name]
+end
+
+--- 模板 + 现场（现场为空时只给模板）。
+function M.render_prompt(name, context_text)
+	local tpl = M.PROMPTS[name]
+	if not tpl then
+		return nil
+	end
+	if not context_text or context_text == "" then
+		return tpl
+	end
+	return tpl .. context_text
+end
+
 function M.hint()
 	return "（以上是只读投影。任何修改请走 tools 列表里的 intent；不要凭空构造状态。）"
 end

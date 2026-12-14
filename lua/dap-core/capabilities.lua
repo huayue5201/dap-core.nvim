@@ -41,6 +41,8 @@ local ALIAS = {
 	suspend_debuggee = "supportsSuspendDebuggee",
 	terminate_debuggee = "supportsTerminateDebuggee",
 	value_formatting = "supportsValueFormattingOptions",
+	step_back = "supportsStepBack",
+	reverse_continue = "supportsReverseContinue",
 }
 
 M.ALIAS = ALIAS

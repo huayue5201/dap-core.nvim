@@ -129,7 +129,7 @@ function M.context(opts, cb)
 		if err or type(frames) ~= "table" or #frames == 0 then
 			return finish()
 		end
-		local text = Context.frames_text(frames, { max = o.frames })
+		local text = Context.frames_text(frames, { max = o.frames, offset = o.frame_offset })
 		if text then
 			table.insert(parts, text)
 		end
@@ -145,11 +145,12 @@ function M.context(opts, cb)
 			end
 			core().query("variables", {
 				reference = ref,
+				start = o.var_offset or 0,
 				count = o.vars,
 				session_id = sid,
 			}, function(err3, vars)
 				if not err3 and type(vars) == "table" then
-					local vt = Context.vars_text(scope.name, vars, { max = o.vars })
+					local vt = Context.vars_text(scope.name, vars, { max = o.vars, offset = o.var_offset })
 					if vt then
 						table.insert(parts, vt)
 					end
@@ -157,6 +158,25 @@ function M.context(opts, cb)
 				finish()
 			end)
 		end)
+	end)
+end
+
+--- 提示模板（见 dap-ai.context.PROMPTS）。context_text 省略时自动取当前现场。
+---@param name string explain_stop | summarize | propose_breakpoints | fix_hint
+function M.prompt(name, context_text, cb)
+	if context_text == nil and type(cb) == "function" then
+		cb, context_text = context_text, nil
+	end
+	if context_text ~= nil then
+		return Context.render_prompt(name, context_text)
+	end
+	if type(cb) == "function" then
+		return M.context({}, function(text)
+			cb(Context.render_prompt(name, text))
+		end)
+	end
+	return M.context({}, function(text)
+		vim.notify(Context.render_prompt(name, text) or "未知模板: " .. tostring(name))
 	end)
 end
 

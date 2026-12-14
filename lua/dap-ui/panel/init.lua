@@ -16,8 +16,15 @@ local Tree = require("dap-ui.panel.tree")
 
 local M = {}
 
-local SECTIONS = { "stack", "breakpoints", "watch", "modules", "console" }
-local TITLES = { stack = "栈", breakpoints = "断点", watch = "监视", modules = "模块", console = "输出" }
+local SECTIONS = { "stack", "breakpoints", "watch", "sessions", "modules", "console" }
+local TITLES = {
+	stack = "栈",
+	breakpoints = "断点",
+	watch = "监视",
+	sessions = "会话",
+	modules = "模块",
+	console = "输出",
+}
 
 local model, view
 local core_ref
@@ -32,6 +39,15 @@ local section_idx = 1
 
 local function ui_core()
 	return core_ref or require("dap-core")
+end
+
+local function section_index(name)
+	for i, n in ipairs(SECTIONS) do
+		if n == name then
+			return i
+		end
+	end
+	return nil
 end
 
 local function current_section()
@@ -69,12 +85,18 @@ local function build_winbar()
 		table.insert(parts, string.format("%s%%%d@v:lua.require'dap-ui.panel'.click@ %s @", hl, i, TITLES[name]))
 	end
 	local phase = ""
+	local progress = ""
 	local ok, snap = pcall(ui_core().snapshot)
 	if ok and snap then
 		local s = snap.sessions and snap.sessions[1]
 		phase = (s and s.phase) and ("  " .. s.phase) or ""
+		-- 进度条只占一行：有 title 就显示 title + 百分比
+		for _, p in ipairs(snap.progress or {}) do
+			local pct = p.percentage and string.format(" %d%%", math.floor(p.percentage)) or ""
+			progress = progress .. "  " .. tostring(p.title or "") .. pct
+		end
 	end
-	return table.concat(parts) .. "%#DapCoreWinbar#" .. phase .. "%="
+	return table.concat(parts) .. "%#DapCoreWinbar#" .. phase .. progress .. "%="
 end
 
 local function jump_to(row)
@@ -132,6 +154,86 @@ local function open_file(path, line)
 	return ok
 end
 
+-- ── 输出独立窗口 ────────────────────────────────────────────────────────────
+-- 宽屏下栈和输出挤在一个 buffer 里就得来回切 section。这里给输出单独一个
+-- 窗口：它只是同一份 model.console 的另一个投影，不持有任何状态。
+local console_win = nil
+local console_buf = nil
+
+local function console_lines()
+	local Tree = require("dap-ui.panel.tree")
+	return Tree.lines({ section = "console", console = model.console or {} })
+end
+
+local function console_redraw()
+	if vim.in_fast_event() then
+		util.schedule(console_redraw)
+		return
+	end
+	if not console_win or not vim.api.nvim_win_is_valid(console_win) then
+		return
+	end
+	local lines = console_lines()
+	local texts = {}
+	for _, l in ipairs(lines) do
+		table.insert(texts, l.text)
+	end
+	vim.bo[console_buf].modifiable = true
+	vim.api.nvim_buf_set_lines(console_buf, 0, -1, false, texts)
+	vim.bo[console_buf].modifiable = false
+	if vim.api.nvim_win_get_cursor(console_win)[1] > #texts then
+		pcall(vim.api.nvim_win_set_cursor, console_win, { #texts, 0 })
+	end
+end
+
+--- 关掉输出窗口（面板本身不受影响）。
+function M.close_console_window()
+	if console_win and vim.api.nvim_win_is_valid(console_win) then
+		pcall(vim.api.nvim_win_close, console_win, true)
+	end
+	console_win, console_buf = nil, nil
+end
+
+--- 给 output 开一个独立窗口（默认底部 10 行）。再调一次就关掉。
+---@param opts { position:"bottom"|"right"?, size:integer? }
+function M.open_console_window(opts)
+	if vim.in_fast_event() then
+		util.schedule(function()
+			M.open_console_window(opts)
+		end)
+		return
+	end
+	if console_win and vim.api.nvim_win_is_valid(console_win) then
+		M.close_console_window()
+		return
+	end
+	opts = opts or {}
+	local size = opts.size or cfg.console_size or 10
+	local position = opts.position or cfg.console_position or "bottom"
+	local cmd = position == "right" and ("botright vertical " .. size .. "new") or ("botright " .. size .. "new")
+	vim.cmd(cmd)
+	console_win = vim.api.nvim_get_current_win()
+	console_buf = vim.api.nvim_create_buf(false, true)
+	vim.api.nvim_win_set_buf(console_win, console_buf)
+	vim.bo[console_buf].buftype = "nofile"
+	vim.bo[console_buf].bufhidden = "wipe"
+	vim.bo[console_buf].swapfile = false
+	vim.bo[console_buf].filetype = "dapui-console"
+	vim.api.nvim_buf_set_name(console_buf, "dap-ui://console")
+	vim.keymap.set("n", "q", M.close_console_window, { buffer = console_buf, desc = "关掉输出窗口" })
+	vim.keymap.set("n", "c", function()
+		model:console_clear()
+		console_redraw()
+	end, { buffer = console_buf, desc = "清空输出" })
+	vim.keymap.set("n", "e", M.prompt_repl, { buffer = console_buf, desc = "REPL" })
+	console_redraw()
+	return console_win
+end
+
+function M.toggle_console_window()
+	return M.open_console_window()
+end
+
 --- 打开路径到"另一个窗口"（面板之外的第一个窗口）。给模块/源码行用。
 function M.open_file(path, line)
 	return open_file(path, line)
@@ -158,6 +260,18 @@ local function handle_row(row)
 	elseif row.kind == "scope" or row.kind == "var" then
 		if row.expandable then
 			model:toggle(row.id, row.ref)
+		end
+	elseif row.kind == "session" then
+		ui_core().apply({ type = "session.focus", session_id = row.node.id })
+		model:sync_threads(ui_core().snapshot())
+		model:load_threads()
+		model:load_frames()
+		redraw()
+	elseif row.kind == "more" then
+		model:load_more(row.ref)
+	elseif row.kind == "file" then
+		if row.path then
+			open_file(row.path, 1)
 		end
 	elseif row.kind == "module" or row.kind == "source" then
 		if not open_file(row.path, 1) then
@@ -206,6 +320,15 @@ local function keymaps(bufnr)
 	map("R", function()
 		redraw()
 	end, "dap-ui: 重绘")
+	map("C", function()
+		model:collapse_all()
+		redraw()
+	end, "dap-ui: 折叠全部变量")
+	map("d", function()
+		if current_section() == "stack" then
+			M.data_breakpoint(view:current_row())
+		end
+	end, "dap-ui: 给变量设数据断点")
 	map("e", function()
 		local section = current_section()
 		if section == "breakpoints" then
@@ -558,6 +681,9 @@ function M.repl(expr)
 	if model.section ~= "console" then
 		M.show_console()
 	end
+	pcall(function()
+		require("dap-ui.prompt").push_history("repl", expr)
+	end)
 	model:console_append("> " .. expr, "echo")
 	local frame = model.selected_frame
 	ui_core().query("evaluate", { expression = expr, frame_id = frame, context = "repl" }, function(err, body)
@@ -570,15 +696,126 @@ function M.repl(expr)
 	return true
 end
 
+--- 给变量设数据断点：先问 adapter 要 dataId（"这个变量能不能被监视"），再建 data 类型断点。
+function M.data_breakpoint(row)
+	if not (row and row.kind == "var" and row.node) then
+		return false
+	end
+	local ref = row.parent_ref or row.ref
+	local name = row.node.name
+	ui_core().query("data_breakpoint_info", {
+		variables_reference = ref,
+		name = name,
+		frame_id = model.selected_frame,
+	}, function(err, body)
+		if err then
+			vim.notify("dap-ui: " .. tostring(err.message or err), vim.log.levels.WARN)
+			return
+		end
+		if not body or not body.dataId then
+			vim.notify("dap-ui: adapter 说 " .. tostring(name) .. " 不能做数据断点", vim.log.levels.WARN)
+			return
+		end
+		local ok, e = pcall(ui_core().apply, {
+			type = "breakpoint.add",
+			kind = "data",
+			payload = { data_id = body.dataId, access_type = "write", label = body.description or name },
+		})
+		if not ok then
+			vim.notify("dap-ui: " .. tostring(e), vim.log.levels.WARN)
+			return
+		end
+		vim.notify("dap-ui: 数据断点 " .. tostring(body.description or name) .. " 已添加", vim.log.levels.INFO)
+		redraw()
+	end)
+	return true
+end
+
+--- 把一次查询的结果倒进 console section（错误也进去，不弹窗）。
+local function dump(name, args, label)
+	ui_core().query(name, args, function(err, body)
+		M.show_console()
+		if err then
+			model:console_append(label .. " ✕ " .. tostring(err.message or err), "error")
+			return
+		end
+		model:console_append(label, "echo")
+		local text = type(body) == "table" and vim.inspect(body) or tostring(body)
+		model:console_append(text, "console")
+		redraw()
+	end)
+end
+
+--- 当前线程的异常详情（supportsExceptionInfoRequest）。
+function M.exception_info()
+	dump(
+		"exception_info",
+		{ thread_id = model.selected_thread or (model.stopped and model.stopped.thread_id) },
+		"异常详情"
+	)
+end
+
+--- 当前行的跳转目标（supportsGotoTargetsRequest）。
+function M.goto_targets(line)
+	local cur = vim.api.nvim_win_get_cursor(0)
+	local path = vim.api.nvim_buf_get_name(0)
+	dump("goto_targets", { source = { path = path }, line = line or cur[1] }, "跳转目标")
+end
+
+--- 表达式补全（supportsCompletionsRequest）。
+function M.completions(text)
+	dump("completions", {
+		text = text or "",
+		column = #(text or "") + 1,
+		frame_id = model.selected_frame,
+		line = vim.api.nvim_win_get_cursor(0)[1],
+	}, "补全")
+end
+
+--- 反汇编当前帧（supportsDisassembleRequest）。
+function M.disassemble()
+	local frame = model:selected_frame_node()
+	dump("disassemble", {
+		memory_reference = frame and (frame.instructionPointerReference or frame.memoryReference)
+			or tostring(model.selected_frame),
+		instruction_count = 40,
+		resolve_symbols = true,
+	}, "反汇编")
+end
+
+--- 读内存（supportsReadMemoryRequest）。
+function M.read_memory(reference, offset, count)
+	dump("read_memory", {
+		memory_reference = reference or tostring(model.selected_frame),
+		offset = offset or 0,
+		count = count or 64,
+	}, "内存")
+end
+
 --- 弹出输入行（`:DapCoreUI repl` / 面板里按 e）。
+--- REPL 输入：用断点表单同一个 prompt（有历史、有 LSP 补全），失败才退回 input()。
 function M.prompt_repl()
 	if vim.in_fast_event() then
 		util.schedule(M.prompt_repl)
 		return
 	end
-	local ok, expr = pcall(vim.fn.input, "dap> ", "", "expression")
-	if ok then
-		M.repl(expr)
+	local prompt = require("dap-ui.prompt")
+	local ok = pcall(prompt.open, {
+		title = "REPL",
+		fields = { { key = "expression", label = "表达式", kind = "text" } },
+		values = { expression = prompt.last_history("repl") or "" },
+		on_submit = function(values)
+			local expr = values.expression
+			if expr and expr ~= "" then
+				M.repl(expr)
+			end
+		end,
+	})
+	if not ok then
+		local got, expr = pcall(vim.fn.input, "dap> ", "", "expression")
+		if got then
+			M.repl(expr)
+		end
 	end
 end
 
@@ -592,6 +829,7 @@ function M.setup(opts, core)
 	view = View.new(cfg)
 
 	model:on_change(function()
+		console_redraw()
 		redraw()
 	end)
 	return M
@@ -606,7 +844,7 @@ function M.show_modules(mode)
 	if mode then
 		model.modules_mode = mode
 	end
-	section_idx = 4
+	section_idx = section_index("modules") or section_idx
 	model:set_section(current_section())
 	redraw()
 end

@@ -158,6 +158,21 @@ resize、`wincmd`、`:q`、鼠标选区、搜索全部免费。nvim-dap 的 763 
 JSON 里的 `nil` 和"没提这个 key"是同一件事，靠假值（`""` / `false`）表达又会污染 wire payload，
 所以清空必须显式声明，这是 core 侧的接口约定（`breakpoint.patch` 意图的 `unset`）。
 
+## 5.6b 会话 section / 断点分组 / 输出独立窗口（已落地）
+
+- **会话 section**：一行一个会话，第一个是活跃的（`● `），子会话标 `(子会话)`，
+  显示 `adapter phase`。理由：多会话时"现在操作的是哪个会话"必须一眼可见，
+  而不是从状态行猜。点一行 = `session.focus`。
+- **断点按文件分组**：`basename(path)  (n)` 头行 + 断点行（缩进一层）。
+  断点少时组头看起来是噪音，但多起来平铺根本找不到；组顺序沿用 store 顺序
+  （同文件天然相邻），不额外排序 —— UI 不重新组织数据。
+- **输出独立窗口**（`:DapCoreUI console-win [right] [size]` / `ui.console_window()`）：
+  同一个 `model.console` 的第二个投影，不持有状态；`q` 关、`c` 清空、`e` REPL。
+  宽屏下栈和输出并排，窄屏继续用一个面板切 section。
+- **变量分页**：一页 100 个，正好拉满才认为还有下一页（少一个就是到底），
+  所以不支持分页的 adapter 不会出现假"加载更多"。追加失败不毁已加载的页。
+- **进度**：`snapshot.progress` 直接拼进 winbar（title + 百分比），不单独开窗口。
+
 ## 5.7 模块 section
 
 「模块」是**扁平列表**，不是树 —— adapter 给的就是 flat `modules[]`（`id/name/path/version/isUserCode`），
@@ -267,6 +282,7 @@ adapter 那边收到的仍是 `supportsRunInTerminalRequest = false`（debugpy �
 7a. ~~hover 求值（光标词/选区 → evaluate → 浮窗）~~（已完成：`lua/dap-ui/hover.lua`）
 7b. ~~行内值（当前帧 Locals 贴到声明行，resume 清空）~~（已完成：`lua/dap-ui/inline.lua`）
 7c. ~~输出 section（session.output 分流 + REPL evaluate）~~（已完成：`panel/model.lua` 的 console、`panel/init.lua` 的 `repl/prompt_repl`）
+7d. ~~查询入口（异常详情 / 跳转目标 / 补全 / 反汇编 / 读内存 / 数据断点）~~（已完成：`panel/init.lua` 的 `exception_info/goto_targets/completions/disassemble/read_memory/data_breakpoint`，结果落 console section）
 7. ~~breakpoints 列表 section（含 condition/hit/log 标记，`<CR>` toggle）~~（已完成）
 7d. ~~断点编辑表单（条件 / 命中 / 日志一次填完，历史 + LSP 补全）~~（已完成：`lua/dap-ui/prompt.lua`、`panel/init.lua` 的 `edit_breakpoint`）
 7e. ~~异常断点 picker（复用同一表单的多选形态）~~（已完成：`panel/init.lua` 的 `exceptions`、`Tree.exception_fields`）

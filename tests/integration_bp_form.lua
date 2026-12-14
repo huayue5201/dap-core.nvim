@@ -98,7 +98,15 @@ if core.apply({ type = "breakpoint.toggle_at", anchor = { path = path, line = 1 
 		return panel.model().section == "breakpoints"
 	end, 10)
 	check(panel.model().section == "breakpoints", "Tab 切到断点 section")
-	vim.cmd("normal! gg")
+	-- 断点 section 现在是"文件头 + 断点行"，光标要落在断点行上
+	local bpidx
+	for i, l in ipairs(vim.api.nvim_buf_get_lines(panel.bufnr(), 0, -1, false)) do
+		if l:find(":1", 1, true) and not l:find("(", 1, true) then
+			bpidx = i
+		end
+	end
+	bpidx = bpidx or 2
+	vim.api.nvim_win_set_cursor(panel.winid(), { bpidx, 0 })
 	local before = #core.snapshot().breakpoints.list
 	vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("e", true, false, true), "x", false)
 	check(

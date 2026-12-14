@@ -222,6 +222,35 @@ function M.install_builtin()
 		default_request = "launch",
 		aliases = { "go", "dlv" },
 	})
+	-- 下面这些只描述"怎么启动"，不负责安装；命令不在 PATH 上时由 transport 报错，
+	-- 错误消息里会带 command 名字，用户自己去装。
+	M.register({
+		type = "lldb",
+		command = "lldb-dap",
+		default_request = "launch",
+		aliases = { "lldb-dap" },
+	})
+	M.register({
+		type = "codelldb",
+		-- 有些发行版默认走 tcp（codelldb --port 0），那种情况用户用 command/transport 覆盖
+		command = "codelldb",
+		default_request = "launch",
+		aliases = { "rust", "cpp", "c" },
+	})
+	M.register({
+		type = "netcoredbg",
+		command = "netcoredbg",
+		args = { "--interpreter=vscode" },
+		default_request = "launch",
+		aliases = { "csharp", "dotnet" },
+	})
+	M.register({
+		type = "jdtls",
+		command = "java",
+		args = { "-jar", "jdtls-dap.jar" },
+		default_request = "attach",
+		aliases = { "java" },
+	})
 	return M
 end
 

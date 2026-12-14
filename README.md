@@ -92,7 +92,8 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 
 | API | 说明 |
 | --- | --- |
-| `setup(opts)` | 组装。`opts.env` 可注入调度/通知（纯 Lua 宿主） |
+| `setup(opts)` | 组装。`opts.env` 可注入调度/通知（纯 Lua 宿主）；重复调用是"重建" |
+| `reconfigure(opts)` | 只换参数、不重建：断点、会话、监听器都留着（`path_mappings` / `request_timeout` 会推给已有会话） |
 | `apply(intent)` | 唯一的写入口，返回结果或结构化错误，**不抛异常、不等待往返** |
 | `snapshot()` | 纯数据快照，给 UI/AI（`sessions` / `active_session` / `breakpoints` / `kinds`） |
 | `resolve(anchor)` | 光标锚点 → 已有断点 + 可建类型（同步只读，UI 靠它不认识断点类型） |
@@ -108,6 +109,7 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | 远程路径映射 | `setup{ path_mappings = { { remote, local } } }`，或配置里 `pathMappings` / `sourceFileMap`；只在协议边界翻译，store/snapshot 永远是本地路径 |
 | `run_to_cursor(line, opts)` | 运行到光标：放一次性断点 → 等 setBreakpoints 响应 → 继续；命中后断点自动删除 |
 | `set_variable{ variables_reference, name, value }` / `set_expression{ expression, value, frame_id? }` | 改变量；成功后发 `variable.changed`（值是 adapter 回报的，可能被它转换类型） |
+| `query("data_breakpoint_info", { variables_reference, name })` | 问 adapter 这个变量能不能做数据断点（`dataId` + `canPersist`） |
 | `watches()` / `add_watch(expr)` / `remove_watch(id)` / `refresh_watches()` | 监视表达式（core 持有：每次停住按当前帧求值，继续运行即清结果） |
 | `save_watches(path?)` / `load_watches(path?)` | 监视表达式落盘（只存表达式，不存结果） |
 
@@ -224,7 +226,7 @@ end)
 | output 分类（`category`）/ progress 事件 | 可用 |
 | 断点落盘（描述符 `persist` 白名单） | 可用 |
 | 多会话并发（每会话断点状态 `bp.sessions`，聚合看 `bp.status`） | 可用 |
-| 测试 | 320 单测（`luajit tests/run.lua`）+ 19 个 debugpy 端到端脚本（`tests/integration_*.lua`） |
+| 测试 | 368 单测（`luajit tests/run.lua`）+ 24 个端到端脚本（`scripts/test.sh` 一次跑完，`scripts/test.sh python` 只跑相关的） |
 | `dap-ui`：断点 sign + 停住行高亮 + 状态栏（第一刀） | 可用 |
 | `dap-ui`：面板（线程 / 栈 / 变量 / 断点 / 监视 / 输出）、hover、inline values | 可用 |
 | 监视表达式（core 持有 + 停住自动求值 + 落盘） | 可用 |
@@ -238,6 +240,13 @@ end)
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
 | `dap-ext`：launch.json（jsonc）读取 + compounds | 可用 |
+| `dap-ui`：变量分页（「加载更多」）、折叠全部、进度条、会话 section | 可用 |
+| `dap-ui`：断点按文件分组、输出独立窗口（`:DapCoreUI console-win`） | 可用 |
+| `dap-ui`：查询入口（异常详情 / 跳转目标 / 补全 / 反汇编 / 读内存 / 数据断点） | 可用 |
+| `dap-ai`：提示模板（`ai.prompt("explain_stop")`）、上下文分页（`frame_offset` / `var_offset`） | 可用 |
+| `dap-mcp`：把工具表暴露成 MCP server 的示例（纯函数 `handle`） | 可用（`examples/mcp`） |
+| 内置 adapter 描述符：debugpy / delve / lldb-dap / codelldb / netcoredbg / jdtls | 可用（只描述启动命令，不装东西） |
+| `doc/dap-core.txt`（`:help dap-core`）、`plugin/` 加载器、CI | 可用 |
 | `dap-core.schema`：adapter 字段契约（校验/默认值/表单字段） | 可用 |
 | launch 表单 + 缺值 `${input:}` 追问 | 可用 |
 | compounds：启动（多会话成组）+ UI 入口 | 可用 |
