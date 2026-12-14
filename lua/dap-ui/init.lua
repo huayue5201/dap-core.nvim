@@ -31,6 +31,9 @@ local cfg = {
 	hover = { enabled = true, on_cursor_hold = false },
 	terminal = { enabled = true, height = 10, auto_close = true, keep_focus = false },
 	statusline = true,
+	-- 排布：panel（单窗口切 section，默认）| split（栈/监视+断点/输出 三块并排）
+	layout = "panel",
+	split = { width = nil, height = 8, jump_to_frame = true },
 }
 
 local panel = nil
@@ -60,6 +63,14 @@ end
 
 --- 输出独立窗口（宽屏下栈和输出并排）。再调一次关掉。
 function M.console_window(opts)
+	-- split 布局里底部窗口本来就是输出：把焦点给它，而不是再开一个
+	if panel and panel.cfg and panel.cfg.layout == "split" then
+		local sm = require("dap-ui.panel.split")
+		if sm.is_open() then
+			sm.focus("bottom")
+			return sm.winid("bottom")
+		end
+	end
 	return panel and panel.open_console_window(opts)
 end
 
@@ -282,6 +293,14 @@ function M.setup(opts)
 			cfg.stopped[k] = v
 		end
 	end
+	if opts.layout ~= nil then
+		cfg.layout = opts.layout
+	end
+	if type(opts.split) == "table" then
+		for k, v in pairs(opts.split) do
+			cfg.split[k] = v
+		end
+	end
 	if opts.statusline ~= nil then
 		cfg.statusline = opts.statusline
 	end
@@ -313,7 +332,13 @@ function M.setup(opts)
 	})
 
 	if opts.panel ~= false then
-		panel = require("dap-ui.panel").setup(opts.panel, cfg.core or core)
+		local popts = {}
+		for k, v in pairs(type(opts.panel) == "table" and opts.panel or {}) do
+			popts[k] = v
+		end
+		popts.layout = cfg.layout
+		popts.split = cfg.split
+		panel = require("dap-ui.panel").setup(popts, cfg.core or core)
 	end
 
 	if opts.enable ~= false then

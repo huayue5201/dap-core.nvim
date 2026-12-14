@@ -114,6 +114,12 @@ data(35) / instruction(45) / exception(40)。完整例子见
   require("dap-ui").setup({ inline = { enabled = true } })
   require("dap-ui").keymaps()          " F5/F9/F10/F11/S-F11/<leader>du
   :DapCoreUI open
+
+两种排布（同一份 model、同一个渲染器）：
+>
+  layout = "panel"   " 默认：一个窗口，<Tab> 切 section
+  layout = "split"   " 栈 / 监视+断点 / 输出 三块并排（split = { height = 8 }）
+<
 <
 面板是一个 scratch buffer：栈 / 断点 / 监视 / 会话 / 模块 / 输出 六个 section，
 `<Tab>` 切换，`e` 编辑（条件、监视、变量），`d` 数据断点，`C` 折叠全部，

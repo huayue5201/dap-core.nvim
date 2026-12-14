@@ -113,6 +113,7 @@ for _, spec in ipairs({
 	"spec_ui_launch",
 	"spec_compound",
 	"spec_mcp",
+	"spec_ui_split",
 	"spec_distro",
 	"spec_example_kind",
 	"spec_ui_boundary",

@@ -50,6 +50,17 @@ local function section_index(name)
 	return nil
 end
 
+--- 当前排布是不是 split（三块并排）。
+M.cfg = cfg
+
+local function is_split()
+	return cfg.layout == "split"
+end
+
+local function split_mod()
+	return require("dap-ui.panel.split")
+end
+
 local function current_section()
 	return SECTIONS[section_idx]
 end
@@ -73,6 +84,10 @@ end
 
 --- winbar：当前 section 高亮，其余可点。
 function M.click(idx)
+	if is_split() then
+		-- split 布局里 section 属于各个窗口，没有"全局 section 序号"可点
+		return
+	end
 	section_idx = idx
 	model:set_section(current_section())
 	redraw()
@@ -382,6 +397,13 @@ function M.open()
 	if not model then
 		return
 	end
+	if is_split() then
+		local sm = split_mod()
+		if sm.open(ui_core(), model, cfg.split or {}) then
+			return sm.winid("left")
+		end
+		-- 建窗口失败（极端窄屏）：退回单面板，别让用户什么都没有
+	end
 	view:open()
 	view.winbar = build_winbar
 	keymaps(view.bufnr)
@@ -391,13 +413,16 @@ function M.open()
 end
 
 function M.close()
+	if is_split() then
+		split_mod().close()
+	end
 	if view then
 		view:close()
 	end
 end
 
 function M.toggle()
-	if view and view:is_open() then
+	if M.is_open() then
 		M.close()
 	else
 		M.open()
@@ -405,22 +430,35 @@ function M.toggle()
 end
 
 function M.focus()
-	if not view or not view:is_open() then
+	if not M.is_open() then
 		M.open()
+	end
+	if is_split() then
+		split_mod().focus("left")
+		return
 	end
 	view:focus()
 end
 
 function M.is_open()
+	if is_split() then
+		return split_mod().is_open()
+	end
 	return view ~= nil and view:is_open()
 end
 
 --- 面板的窗口/缓冲区（测试和外部插件需要按 id 操作，而不是按名字猜）。
 function M.winid()
+	if is_split() then
+		return split_mod().winid("left")
+	end
 	return view and view:is_open() and view.winid or nil
 end
 
 function M.bufnr()
+	if is_split() then
+		return split_mod().bufnr("left")
+	end
 	return view and view.bufnr or nil
 end
 
@@ -830,6 +868,9 @@ function M.setup(opts, core)
 
 	model:on_change(function()
 		console_redraw()
+		if is_split() then
+			require("dap-ui.panel.split").redraw()
+		end
 		redraw()
 	end)
 	return M
@@ -867,12 +908,12 @@ function M.on_event(event, payload)
 	if event == "session.stopped" then
 		model:on_stopped(payload)
 		model:sync_threads(ui_core().snapshot())
-		if cfg.auto_open and not view:is_open() then
+		if cfg.auto_open and not M.is_open() then
 			M.open()
 		else
 			redraw()
 		end
-		if cfg.focus_on_stop and view:is_open() then
+		if cfg.focus_on_stop and M.is_open() and not is_split() then
 			view:focus()
 		end
 	elseif event == "session.continued" or event == "session.exited" then

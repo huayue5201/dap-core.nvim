@@ -6,7 +6,14 @@
 -- 理由：调试时用户看的是同一份上下文（我在哪、我身边是什么），
 -- 换窗口只是让视线来回跳。
 
-local NS = vim.api.nvim_create_namespace("dap-ui-panel")
+-- 懒建：这个模块在纯 Lua 测试里也会被 require（只为了拿 View.new 的形状）
+local NS
+local function ns()
+	if not NS then
+		NS = vim.api.nvim_create_namespace("dap-ui-panel")
+	end
+	return NS
+end
 
 local M = {}
 
@@ -83,6 +90,23 @@ function View:open()
 	return winid, self.bufnr
 end
 
+--- 把视图绑到一个已存在的窗口（split 布局用：窗口由布局代码切，视图只负责往里画）。
+---@param winid integer
+function View:attach(winid)
+	if not self.bufnr or not vim.api.nvim_buf_is_valid(self.bufnr) then
+		self.bufnr = self:_new_buf()
+	end
+	vim.api.nvim_win_set_buf(winid, self.bufnr)
+	vim.wo[winid].number = false
+	vim.wo[winid].relativenumber = false
+	vim.wo[winid].signcolumn = "no"
+	vim.wo[winid].foldcolumn = "0"
+	vim.wo[winid].wrap = false
+	vim.wo[winid].cursorline = true
+	self.winid = winid
+	return winid, self.bufnr
+end
+
 function View:close()
 	if self.winid and vim.api.nvim_win_is_valid(self.winid) then
 		vim.api.nvim_win_close(self.winid, true)
@@ -108,12 +132,17 @@ end
 --- 渲染：lines 由 tree.lines 生成，rows 用来做光标/键位映射。
 ---@param model table
 ---@param snap table
-function View:render(model, snap)
+function View:render(model, snap, section)
 	if not self:is_open() then
 		return
 	end
 	local Tree = require("dap-ui.panel.tree")
-	local lines = Tree.lines(model:view_state(snap))
+	local state = model:view_state(snap)
+	-- split 布局下每个视图只看自己那一组 section；不传就沿用 model 的当前 section
+	if section then
+		state.section = section
+	end
+	local lines = Tree.lines(state)
 	local rows, text = {}, {}
 	for i, l in ipairs(lines) do
 		rows[i] = l.row
@@ -131,10 +160,10 @@ function View:render(model, snap)
 	local bufnr = self.bufnr
 	vim.bo[bufnr].modifiable = true
 	vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, text)
-	vim.api.nvim_buf_clear_namespace(bufnr, NS, 0, -1)
+	vim.api.nvim_buf_clear_namespace(bufnr, ns(), 0, -1)
 	for i, l in ipairs(lines) do
 		if l.hl then
-			vim.api.nvim_buf_set_extmark(bufnr, NS, i - 1, 0, {
+			vim.api.nvim_buf_set_extmark(bufnr, ns(), i - 1, 0, {
 				end_col = #l.text,
 				hl_group = l.hl,
 				priority = 20,

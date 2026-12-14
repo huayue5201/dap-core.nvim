@@ -158,6 +158,32 @@ resize、`wincmd`、`:q`、鼠标选区、搜索全部免费。nvim-dap 的 763 
 JSON 里的 `nil` 和"没提这个 key"是同一件事，靠假值（`""` / `false`）表达又会污染 wire payload，
 所以清空必须显式声明，这是 core 侧的接口约定（`breakpoint.patch` 意图的 `unset`）。
 
+## 5.6a 两种排布（panel / split）
+
+同一个 `model` + 同一个 `Tree.lines` 渲染器，两套"窗口数量"策略：
+
+```
+require("dap-ui").setup({ layout = "panel" })   -- 默认：一个 buffer，<Tab> 切 section
+require("dap-ui").setup({ layout = "split", split = { height = 8 } })
+```
+
+split 的形状是固定的三块，不给用户编排：
+
+```
+┌──────────────┬─────────────┐
+│ 栈            │ 监视 / 断点  │   left: {"stack"}，right: {"watch","breakpoints"}（<Tab> 组内切）
+├──────────────┴─────────────┤
+│ 输出 / REPL                 │   bottom: {"console"}
+└────────────────────────────┘
+```
+
+- `dap-ui/panel/split.lua` 只有"算窗口 + 建 buffer + 键位"；数据全来自 `model:view_state(snap)`，
+  section 由参数覆盖（`View:render(model, snap, section)`），因此 **不存在第二份状态**。
+- `View:attach(winid)` 让视图绑到已切好的窗口（`View:open` 自建窗口那条路是单面板用的）。
+- `<Tab>` 从"切全局 section"变成"在我的窗口内切组内 section"；`panel.click(idx)` 在 split 下无效。
+- 窄屏/建窗口失败自动退回单面板（`M.open` 里 split 失败就继续走 `view:open()`）。
+- 输出独立窗口 `console_window()` 在 split 下退化成"把焦点给底部窗口"，不再开第四个窗口。
+
 ## 5.6b 会话 section / 断点分组 / 输出独立窗口（已落地）
 
 - **会话 section**：一行一个会话，第一个是活跃的（`● `），子会话标 `(子会话)`，

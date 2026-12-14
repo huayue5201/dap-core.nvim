@@ -240,6 +240,7 @@ end)
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
 | `dap-ext`：launch.json（jsonc）读取 + compounds | 可用 |
+| `dap-ui`：两种排布 —— `layout="panel"`（单窗口切 section）与 `layout="split"`（栈 / 监视+断点 / 输出 三块并排，共用同一 model 与渲染器） | 可用 |
 | `dap-ui`：变量分页（「加载更多」）、折叠全部、进度条、会话 section | 可用 |
 | `dap-ui`：断点按文件分组、输出独立窗口（`:DapCoreUI console-win`） | 可用 |
 | `dap-ui`：查询入口（异常详情 / 跳转目标 / 补全 / 反汇编 / 读内存 / 数据断点） | 可用 |
