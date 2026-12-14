@@ -363,3 +363,25 @@ AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply
 
 `examples/embedded` 是这三条接口的验收示例：假 probe-rs adapter 发 `probe-rs-rtt-data` 事件、
 支持 `readMemory`/`writeMemory`，示例插件一行 core 不改就出现了 RTT 窗口和内存 section。
+
+## 5.6b dapview 排布（复刻 nvim-dap-view）
+
+`require("dap-ui").setup({ layout = "dapview", dapview = { ... } })`：
+
+- 形状：一个窗口（默认 `windows = { size = 0.25, position = "below" }`，可 `above/left/right`），
+  winbar 为标签页 ` Watches [W]  Scopes [S]  Exceptions [E]  Breakpoints [B]  Threads [T]  REPL [R]  Sessions [K]  Console [C] `
+  （`%N@v:lua.require'dap-ui.dapview'._on_click@...%T` 可点击；可选 `controls.enabled` 显示播放/单步/终止按钮）。
+- 高亮组 `DapView*` 与 nvim-dap-view 同名语义：`DapViewTab/TabSelected/TabFill/TabSeparator`、
+  `DapViewFileName`(→qfFileName)、`DapViewLineNumber`(→qfLineNr)、`DapViewThread`(→Tag)、
+  `DapViewThreadStopped`(→Conditional)、`DapViewFrameCurrent`、`DapViewExceptionFilterEnabled/Disabled`、
+  `DapViewWatchExpr/WatchError/WatchPending`、`DapViewBoolean/String/Number/Float/Function/Constant`、`DapViewVirtualText`。
+- 渲染与 nvim-dap-view 对齐：watches `expr = value`（pending/disabled 用图标）、scopes 树 `\t` 缩进 + `name = value`
+  + 折叠图标 `󰅂 / 󰅀`、threads `name ` + `\tframe\tpath:line` + 当前帧行高亮、breakpoints `path:line\tsource`
+  + condition/hit/log 作为 eol virt_text、exceptions `enabled/disabled 图标 + label (description)`。
+- 键位：section 切换 `W/S/E/B/T/R/K/C`，通用 `]v/[v/[V/]V/g?/q`，其余同 nvim-dap-view 默认
+  （watches: `<CR> a e d c i`；scopes: `<CR> s`；breakpoints: `<CR> i d s m`；exceptions: `<CR> s x`；threads: `<CR>`；sessions: `<CR>`）。
+- 状态存储仍是 dap-ui 的 `panel/model.lua`（线程/帧/作用域/变量/监视/console/分页/展开），
+  所以与 `panel`/`split` 共用同一套 core 投影，切换排布不改 core。REPL section 复用 `dap-ui/repl.lua` 的持久 buffer，
+  通过 `repl.open{ win = <主窗口>, no_winbar = true }` 嵌在同一个窗口里显示。
+- 测试：`tests/spec_dapview.lua`（winbar 字符串、section 列表、配置合并）；真实 TUI 在 Rust 工程验证过
+  winbar 标签、线程树、作用域展开、监视 `a + b = 5`、异常 filter 列表、断点行、会话列表与 console。

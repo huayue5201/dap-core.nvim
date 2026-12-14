@@ -182,25 +182,45 @@ end
 
 function M.open(opts)
 	opts = opts or {}
-	if state.win and valid(state.win) and state.buf and vim.api.nvim_buf_is_valid(state.buf) then
+	if state.buf and vim.api.nvim_buf_is_valid(state.buf) and (opts.win or (state.win and valid(state.win))) then
+		local win = opts.win and vim.api.nvim_win_is_valid(opts.win) and opts.win or state.win
+		if opts.win then
+			-- 由宿主窗口（如 dap-view 布局）接管显示：不新建窗口、不改 winbar/焦点
+			vim.api.nvim_win_set_buf(win, state.buf)
+			state.win = win
+			return win, state.buf
+		end
 		vim.api.nvim_set_current_win(state.win)
 		vim.cmd("startinsert!")
 		return state.win, state.buf
 	end
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.bo[buf].buftype = "nofile"
-	vim.bo[buf].swapfile = false
-	vim.bo[buf].filetype = "dap-repl"
-	pcall(vim.api.nvim_buf_set_name, buf, "dap-repl://console")
-	-- REPL 永远可编辑：最后一行就是输入行（不能 modifiable=false，否则 startinsert 报 E21）
-	vim.bo[buf].modifiable = true
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, { PROMPT })
+	local buf = state.buf
+	if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+		buf = vim.api.nvim_create_buf(false, true)
+		vim.bo[buf].buftype = "nofile"
+		vim.bo[buf].swapfile = false
+		vim.bo[buf].filetype = "dap-repl"
+		pcall(vim.api.nvim_buf_set_name, buf, "dap-repl://console")
+		-- REPL 永远可编辑：最后一行就是输入行（不能 modifiable=false，否则 startinsert 报 E21）
+		vim.bo[buf].modifiable = true
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, { PROMPT })
+	end
 	local anchor = vim.api.nvim_get_current_win()
-	vim.cmd("botright " .. (opts.height or 8) .. "new")
-	local win = vim.api.nvim_get_current_win()
-	vim.api.nvim_win_set_buf(win, buf)
-	vim.wo[win].winfixheight = true
-	vim.wo[win].winbar = " REPL"
+	local win
+	if opts.win and vim.api.nvim_win_is_valid(opts.win) then
+		win = opts.win
+		vim.api.nvim_win_set_buf(win, buf)
+	else
+		vim.cmd("botright " .. (opts.height or 8) .. "new")
+		win = vim.api.nvim_get_current_win()
+		vim.api.nvim_win_set_buf(win, buf)
+		vim.wo[win].winfixheight = true
+		if not opts.no_winbar then
+			vim.wo[win].winbar = " REPL"
+		end
+		vim.api.nvim_set_current_win(anchor)
+		vim.api.nvim_set_current_win(win)
+	end
 	state.buf, state.win = buf, win
 	local function map(lhs, fn, mode)
 		vim.keymap.set(mode or "i", lhs, fn, { buffer = buf, silent = true, nowait = true })
@@ -221,13 +241,17 @@ function M.open(opts)
 	map("<C-c>", function()
 		vim.cmd("stopinsert")
 	end, "i")
-	vim.keymap.set("n", "q", function()
-		M.close()
-	end, { buffer = buf, silent = true, desc = "dap-ui: 关掉 REPL" })
-	vim.api.nvim_set_current_win(anchor)
-	vim.api.nvim_set_current_win(win)
-	pcall(vim.api.nvim_win_set_cursor, win, { 1, #PROMPT })
-	vim.cmd("startinsert!")
+	if not opts.no_winbar then
+		vim.keymap.set("n", "q", function()
+			M.close()
+		end, { buffer = buf, silent = true, desc = "dap-ui: 关掉 REPL" })
+	end
+	if not opts.win then
+		vim.api.nvim_set_current_win(anchor)
+		vim.api.nvim_set_current_win(win)
+		pcall(vim.api.nvim_win_set_cursor, win, { 1, #PROMPT })
+		vim.cmd("startinsert!")
+	end
 	return win, buf
 end
 

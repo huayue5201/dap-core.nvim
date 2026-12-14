@@ -78,7 +78,7 @@ M.actions = {
 		return notify_err(err)
 	end,
 	toggle_panel = function()
-		require("dap-ui.panel").toggle()
+		require("dap-ui").toggle_panel()
 	end,
 	evaluate = function()
 		return require("dap-ui").hover()

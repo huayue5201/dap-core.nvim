@@ -119,6 +119,7 @@ for _, spec in ipairs({
 	"spec_ui_boundary",
 	"spec_multi",
 	"spec_watch",
+	"spec_dapview",
 	"spec_env",
 	"spec_boundary",
 	"spec_var",

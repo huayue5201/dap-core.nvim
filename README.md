@@ -281,7 +281,7 @@ end)
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
 | `dap-ext`：launch.json（jsonc）读取 + compounds | 可用 |
-| `dap-ui`：两种排布 —— `layout="panel"`（单窗口切 section）与 `layout="split"`（栈 / 监视+断点 / 输出 三块并排，共用同一 model 与渲染器） | 可用 |
+| `dap-ui`：三种排布 —— `layout="panel"`（单窗口切 section）、`layout="split"`（栈 / 监视+断点 / 输出 三块并排）、`layout="dapview"`（复刻 nvim-dap-view：单窗口 + winbar 标签页 + 同款图标/高亮/键位） | 可用 |
 | `dap-ui`：变量分页（「加载更多」）、折叠全部、进度条、会话 section | 可用 |
 | `dap-ui`：断点按文件分组、输出独立窗口（`:DapCoreUI console-win`） | 可用 |
 | `dap-ui`：查询入口（异常详情 / 跳转目标 / 补全 / 反汇编 / 读内存 / 数据断点） | 可用 |
@@ -321,8 +321,18 @@ require("dap-ui").setup({
 	stopped = { enabled = true, jump = false },        -- jump: 停住时直接跳过去（默认不抢焦点）
 	statusline = true,
 	panel = { width = 60, auto_open = true, jump_to_frame = true },
-	layout = "panel",  -- "split"：栈 / 监视+断点 / 输出 三块并排；任何一步失败退回单面板
+	layout = "panel",  -- "split"：三块并排；"dapview"：复刻 nvim-dap-view（单窗口 + winbar 标签页）
 	split = { width = 40, height = 8 },
+	-- layout = "dapview" 时：
+	dapview = {
+		winbar = {
+			sections = { "watches", "scopes", "exceptions", "breakpoints", "threads", "repl", "sessions", "console" },
+			default_section = "watches",
+			show_keymap_hints = true, -- 标签后面显示 [W] [S] ...
+			controls = { enabled = false, position = "right" }, -- 播放/单步/终止按钮（Nerd 图标）
+		},
+		windows = { size = 0.25, position = "below" }, -- below / above / left / right
+	},
 	inline = { enabled = true, scope = "loc", max = 20 }, -- 停住时在源码里贴 `name = value`
 	hover = { enabled = true, on_cursor_hold = false }, -- CursorHold 自动求值（默认关，省 adapter 往返）
 })
@@ -338,6 +348,11 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 `栈` 里是线程 → 栈帧 → 作用域 → 变量，变量按需查询（展开才 `variables`，不预取整棵树）；
 `<CR>`/`o` 展开或选中、`<Tab>` 切 section、`r` 重新求值、`q` 关面板。
 面板 section：`栈` / `断点` / `监视` / `输出`，`<Tab>`/`<S-Tab>` 或点 winbar 切换。
+
+`layout = "dapview"`（复刻 nvim-dap-view）：底部单窗口，winbar 标签页 `Watches [W]  Scopes [S]  Exceptions [E]
+Breakpoints [B]  Threads [T]  REPL [R]  Sessions [K]  Console [C]`，可点击；`]v`/`[v` 切换、`[V`/`]V` 首尾、
+`g?` 帮助、`q` 关闭。各 section 键位与 nvim-dap-view 一致：`<CR>` 展开/跳转，watches 的 `a`/`e`/`d`/`c`，
+breakpoints 的 `i`/`d`/`s`/`m`，scopes 的 `s`（改变量值），exceptions 的 `s`/`x`，REPL 的 `R` 复用持久 REPL buffer。
 跳帧默认把光标挪到源码窗口但焦点留在面板（`jump_to_frame = false` 可关）。
 
 行内值：停住时取当前帧的 `Locals` 作用域，把变量贴到它在这个 buffer 里第一次出现的行

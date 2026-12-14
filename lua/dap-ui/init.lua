@@ -36,6 +36,8 @@ local cfg = {
 	-- 排布：panel（单窗口切 section，默认）| split（栈/监视+断点/输出 三块并排）
 	layout = "panel",
 	split = { width = nil, height = 8, jump_to_frame = true },
+	-- dapview 布局（复刻 nvim-dap-view）：winbar 标签页 + 单窗口
+	dapview = nil,
 }
 
 local panel = nil
@@ -194,6 +196,16 @@ local function subscribe()
 			panel.on_event("session.output", payload)
 		end
 	end)
+	on("watch.*", function(payload)
+		if panel then
+			panel.on_event("watch.*", payload)
+		end
+	end)
+	on("session.running", function(payload)
+		if panel then
+			panel.on_event("session.started", payload)
+		end
+	end)
 	on("sync.*", function()
 		M.refresh()
 	end)
@@ -302,7 +314,16 @@ function M.add_watch(expression)
 end
 
 function M.show_watch()
-	return require("dap-ui.panel").show_watch()
+	return panel and panel.show_watch and panel.show_watch() or require("dap-ui.panel").show_watch()
+end
+
+--- 面板开关（keymaps 的 toggle_panel 动作走这里，兼容 panel/split/dapview 三种布局）。
+function M.toggle_panel()
+	if panel then
+		panel.toggle()
+	else
+		require("dap-ui.panel").toggle()
+	end
 end
 
 --- runInTerminal 的终端窗口（core 只回请求，窗口归 UI）。
@@ -332,6 +353,9 @@ function M.setup(opts)
 		for k, v in pairs(opts.split) do
 			cfg.split[k] = v
 		end
+	end
+	if type(opts.dapview) == "table" then
+		cfg.dapview = opts.dapview
 	end
 	if opts.statusline ~= nil then
 		cfg.statusline = opts.statusline
@@ -370,7 +394,12 @@ function M.setup(opts)
 		end
 		popts.layout = cfg.layout
 		popts.split = cfg.split
-		panel = require("dap-ui.panel").setup(popts, cfg.core or core)
+		if cfg.layout == "dapview" then
+			local dopts = type(opts.dapview) == "table" and opts.dapview or {}
+			panel = require("dap-ui.dapview").setup(dopts, cfg.core or core)
+		else
+			panel = require("dap-ui.panel").setup(popts, cfg.core or core)
+		end
 	end
 
 	-- 默认启动体验：读 launch.json + 按 filetype 生成语言配置（可关：defaults = false）
