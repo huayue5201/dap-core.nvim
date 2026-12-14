@@ -218,12 +218,14 @@ end)
 | output 分类（`category`）/ progress 事件 | 可用 |
 | 断点落盘（描述符 `persist` 白名单） | 可用 |
 | 多会话并发（每会话断点状态 `bp.sessions`，聚合看 `bp.status`） | 可用 |
-| 测试 | 227 单测（`luajit tests/run.lua`）+ 13 个 debugpy 端到端脚本（`tests/integration_*.lua`） |
+| 测试 | 264 单测（`luajit tests/run.lua`）+ 13 个 debugpy 端到端脚本（`tests/integration_*.lua`） |
 | `dap-ui`：断点 sign + 停住行高亮 + 状态栏（第一刀） | 可用 |
 | `dap-ui`：面板（线程 / 栈 / 变量 / 断点 / 输出）、hover、inline values | 可用 |
 | `dap-ui`：断点编辑表单（条件 / 命中 / 日志点）、异常断点 picker | 可用 |
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
+| `dap-ext`：launch.json（jsonc）读取 + compounds | 可用 |
+| adapter 字段契约（`configurationAttributes`）校验 + 表单字段 | 可用 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
 | `gotoTargets` 的实际跳转动作 | 属 UI，core 只给数据 |
 
@@ -274,6 +276,35 @@ filter 列自 `snapshot().exception_filters`，勾上即 `breakpoint.add_at{filt
 自己映射的话：`vim.keymap.set("n", "K", function() require("dap-ui").hover() end)`。
 
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。
+## 配置文件：launch.json 与字段契约
+
+DAP 规范**不定义**配置文件格式（`LaunchRequestArguments` 只说"Additional attributes are
+implementation specific"）。事实标准是 VS Code 的 `launch.json` + 变量替换 + `contributes.debuggers`
+里那份 JSON Schema。我们两边都对齐，但只做"读"和"校验"，不自造格式：
+
+```lua
+-- 1) 读 .vscode/launch.json（jsonc：注释、尾逗号），注册进 core
+require("dap-ext.launchjson").load(require("dap-core"), ".vscode/launch.json")
+-- → { added = 3, inputs = 1, compounds = {...}, failed = {...} }
+require("dap-ext.launchjson").launch_compound(core, data, "both")  -- compounds 逐条启动
+
+-- 2) adapter 自带字段契约（package.json 的 contributes.debuggers）
+local Schema = require("dap-core.schema")
+for _, dbg in ipairs(Schema.from_package(vim.json.decode(pkg_json))) do
+  core.register_adapter({ type = dbg.type, command = "…", schema = dbg.attrs })
+end
+```
+
+注册了 `schema` 之后，`resolve` 会在**发请求前**垫默认值并校验：
+
+```lua
+core.launch("bad")  -- → invalid_config，detail.problems = { { key="program", problem="missing" } }
+```
+
+`Schema.fields(attrs, config)` 给出表单字段（`kind = "text" | "bool" | "option" | "list"`，
+带默认值/必填/枚举），`:DapCoreUI edit` 这类表单和 `dap-ai` 的工具参数都能从这一份派生。
+`Schema.from_fields(fields, values)` 反向还原（数组按逗号分隔）。
+
 ### dap-ai
 
 ```lua

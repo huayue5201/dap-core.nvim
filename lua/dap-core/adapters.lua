@@ -13,6 +13,7 @@
 local Err = require("dap-core.error")
 local util = require("dap-core.util")
 local Config = require("dap-core.config")
+local Schema = require("dap-core.schema")
 
 local M = {}
 
@@ -45,8 +46,16 @@ function M.register(def)
 	end
 	local copy = util.copy(def)
 	defs[copy.type] = copy
+	-- adapter 自带的 configurationAttributes 是"字段契约"的正式来源：
+	-- 注册在同一层，resolve 时才能先校验再发请求。别名共用一份。
+	if type(copy.schema) == "table" then
+		Schema.register(copy.type, copy.schema)
+	end
 	for _, alias in ipairs(copy.aliases or {}) do
 		defs[alias] = copy
+		if type(copy.schema) == "table" then
+			Schema.register(alias, copy.schema)
+		end
 	end
 	return copy
 end
@@ -125,7 +134,28 @@ function M.resolve(type_name, config, ctx)
 		})
 	end
 
-	local arguments, err = Config.substitute(M.strip(config), ctx)
+	-- 先用 adapter 发布的 schema 垫默认值 + 校验：字段错了在这一步就报，
+	-- 不用等 adapter 回一个语焉不详的 error。
+	local attrs = Schema.get(def.type, config.request)
+	local stripped = M.strip(config)
+	if attrs then
+		local with_defaults = Schema.defaults(attrs)
+		for k, v in pairs(stripped) do
+			with_defaults[k] = v
+		end
+		stripped = with_defaults
+		local ok, problems = Schema.validate(attrs, stripped)
+		if not ok then
+			return nil,
+				Err.new("invalid_config", "configuration does not match adapter schema", {
+					type = def.type,
+					name = config.name,
+					problems = problems,
+				})
+		end
+	end
+
+	local arguments, err = Config.substitute(stripped, ctx)
 	if err then
 		return nil, err
 	end

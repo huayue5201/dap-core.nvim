@@ -174,7 +174,8 @@ core.apply({ type = "session.request", command = "evaluate", arguments = {...} }
 
 - 不做 sign / virtual text / 浮窗 / repl / 断点列表视图（属于 UI 层）
 - 不做 keymap 与 command（只提供 intent 名，映射由 UI 层决定）
-- 不做 adapter 安装器、不读 launch.json 文件（只做变量替换、命名配置、传输解析）
+- 不做 adapter 安装器（不探测 vscode 扩展目录、不查版本）
+- core 不读 launch.json 文件（读取在可选层 `lua/dap-ext/launchjson.lua`；core 只做变量替换、命名配置、传输解析）
 - 不做"自动跳转到停止处"这类用户策略（core 只发 `session.stopped` 事件）
 - 不做多会话的"复杂调度"（已支持多个并行会话与按会话投递断点；但不做权限、
   分组、依赖顺序这类调试器编排 —— 那属于 UI 的会话管理）
@@ -183,6 +184,14 @@ core.apply({ type = "session.request", command = "evaluate", arguments = {...} }
 落盘由描述符的 `persist` 白名单决定（`filter` / `line` / `condition` …），
 `verified` / `adapter_id` / `message` 一律不存：它们是 adapter 的答复，重启后必须重新协商。
 未知 kind 的条目在载入时被跳过并报告，而不是让整份文件失效。
+
+### P11 字段契约来自 adapter，不来自我们
+配置字段的正式定义只有一处：adapter 的 `package.json → contributes.debuggers[].configurationAttributes`。
+`lua/dap-core/schema.lua` 只做三件事：注册它、用它校验（`invalid_config`，问题定位到字段）、
+用它生成表单字段/默认值。**不维护第二份手写字段表**——手写的那份一定会和 adapter 漂移。
+
+同理，配置文件格式我们不自造：`launch.json`（jsonc）由 `lua/dap-ext/launchjson.lua` 解析，
+它属于**可选层**：core 不 require 它，不装也不影响 core。
 
 ### P9 配置与 adapter 各自独立于会话
 

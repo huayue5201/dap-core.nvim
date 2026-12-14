@@ -516,6 +516,12 @@ function M.adapters()
 	return M._ensure().adapters.list()
 end
 
+--- adapter 发布的字段契约（configurationAttributes），没有就返回 nil。
+--- UI 表单 / AI 工具从这里取字段，不手写第二份定义。
+function M.schema_for(type_name, request)
+	return require("dap-core.schema").get(type_name, request)
+end
+
 --- 线日志：配置 + 读取（UI 可以用它渲染 :DapShowLog）
 function M.log(opts)
 	if opts then
