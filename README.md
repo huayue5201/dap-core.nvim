@@ -1,0 +1,138 @@
+# dap-core.nvim
+
+DAP 的**核心**：会话、断点、能力协商、状态机。
+
+不做 UI。不做 keymap。不做 adapter 安装器。不做 REPL。
+
+存在的理由只有一个：**让"新增一种断点类型"变成写一个 table**，而不是改核心。
+UI / AI / 未来的任何东西都只是在这个核上做投影。
+
+```lua
+require("dap-core").setup({})
+
+-- 唯一写入口：意图（纯数据）
+require("dap-core").apply({
+	type = "breakpoint.add",
+	kind = "function",
+	payload = { name = "mymodule.run", hit_condition = ">3" },
+})
+```
+
+```
+UI / AI / 命令行  ──apply(intent)──▶  core  ──整表替换──▶  adapter
+                  ◀──on(event)────   (真值)   ◀──事件────
+                  ◀──snapshot()───
+```
+
+## 设计原则
+
+1. **真值唯一**。断点/会话状态的唯一真相在 core 里，UI 不持状态，只渲染 `snapshot()`。
+2. **类型是声明式描述符**。新断点类型 ≈ 一个 table，core 不知道有哪些类型。
+3. **状态机显式**。合法转移写在一张表里，非法转移报错，而不是"碰巧能用"。
+4. **一致性由 sync 负责**。core 不"通知 adapter 某条断点变了"，而是按 DAP 的语义
+   整组重发。这样 adapter 漂移、断线重连、多会话都退化成同一个问题。
+5. **事件带命名空间**。`<domain>.<what>`，订阅方按前缀过滤。
+6. **能力协商集中且只读**。`caps:supports(key)` 是唯一的问法，未协商 = 不支持。
+7. **core 不认识"用户"**。不弹输入框、不跳窗口、不弹通知；需要外部能力时经 `env` 注入。
+
+反过来说，如果你的功能需要"读一下现在有哪些断点然后改一个"，那它就不该在 core 里实现，
+而应该 `snapshot()` + `apply()`。
+
+## 断点类型 = 一个描述符
+
+```lua
+local registry = require("dap-core.breakpoint.registry")
+local bp = require("dap-core.breakpoint")  -- 内置类型
+
+bp.register_defaults(registry.new())
+
+-- 假设某 adapter 支持 "watch expression" 断点
+registry:register({
+	name = "watch",
+	label = "Watch",
+	position = "named",             -- source | named | address | none
+	scope = "global",               -- buffer | global
+	request = "setWatchBreakpoints",
+	capability = "watch_breakpoints",
+	required = { "expression" },
+	encode = function(bp)
+		return { expression = bp.payload.expression }
+	end,
+	decode = function(el, bp)
+		return { status = el.verified and "verified" or "rejected" }
+	end,
+})
+```
+
+由此自动获得：校验、去重、能力门禁、去抖、整表替换、响应回填、快照、
+持久化白名单（`persist`）、导出顺序（`order`）。
+
+同 `request` + 同 `scope` 的类型自动合并进 **一个** DAP 请求（`group_key`）——
+这正是 `source` 与 `column` 的关系：`column` 不是独立协议请求，而是 `setBreakpoints`
+里 sourceBreakpoint 的一个可选字段。核心用分组表达这件事，而不是给 column 开后门。
+
+内置：`source` `column` `function` `data` `instruction`。
+
+## 公开契约
+
+| API | 说明 |
+| --- | --- |
+| `setup(opts)` | 组装。`opts.env` 可注入调度/通知（纯 Lua 宿主） |
+| `apply(intent)` | 唯一的写入口，返回结果或结构化错误，**不抛异常、不等待往返** |
+| `snapshot()` | 纯数据快照，给 UI/AI |
+| `on(event, fn)` | 订阅，返回 `{ off() }` |
+| `query(name, args, cb)` | 只读异步查询（`stack_trace` / `variables` / `evaluate` …） |
+| `register_breakpoint_kind(desc)` | 扩展点 |
+
+意图：`breakpoint.add/remove/patch/set_enabled/toggle/clear/import`、
+`session.start/stop/request`。
+
+事件：`session.state` `session.stopped` `session.continued` `session.terminated`
+`session.event.<name>` `breakpoint.added/updated/removed/cleared`
+`sync.sent/done/failed`。
+
+## 快速上手（debugpy）
+
+```lua
+local core = require("dap-core")
+
+core.setup({})
+
+core.apply({
+	type = "breakpoint.add",
+	kind = "source",
+	payload = { source = { path = vim.fn.expand("%:p") }, line = vim.fn.line(".") },
+})
+
+core.start({
+	type = "debugpy",
+	request = "launch",
+	transport = { kind = "stdio", command = "python3", args = { "-m", "debugpy.adapter" } },
+	arguments = { program = vim.fn.expand("%:p"), console = "internalConsole" },
+})
+
+core.on("session.stopped", function(e)
+	core.query("stack_trace", { thread_id = e.thread_id }, function(err, frames)
+		print(vim.inspect(frames[1].source.path), frames[1].line)
+	end)
+end)
+```
+
+## 与 nvim-dap 的关系
+
+不替代，不依赖。两者可以同时装：`dap-core` 不注册任何全局命令、sign、高亮。
+如果你要的是"今天就能用的调试器"，用 nvim-dap；要的是"能长出自己断点类型的核"，用这个。
+
+## 状态
+
+| 部分 | 状态 |
+| --- | --- |
+| 状态机 / transport / protocol / session | 可用 |
+| 断点框架（5 种内置类型、配置期同步、响应回填） | 可用 |
+| 测试 | 38 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`） |
+| UI（sign / virtual text / 列表） | 未做，属阶段二 |
+| adapter 配置注册表 | 未做，当前由调用方给 `spec` |
+
+阶段二计划：`dap-ui` 作为兄弟插件，只读 `snapshot()`、只 `apply()`。
+阶段三：AI 拿到的是同一份 `snapshot()`，它能做的操作正好是 `apply()` 的意图集合——
+没有"让 AI 直接改状态"这种后门。

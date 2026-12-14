@@ -1,0 +1,170 @@
+-- dap-core/breakpoint/registry.lua
+-- 断点类型注册表。
+--
+-- 这是 P2 原则的落地点：新增断点类型 = 注册一个描述符，不修改 core。
+-- 描述符决定：发哪个 DAP 请求、元素怎么编解码、需要哪个 capability、
+-- 是否与别的类型合并成同一个请求（同 request + 同 scope 自动合组）。
+
+local Err = require("dap-core.error")
+
+local M = {}
+
+local Registry = {}
+Registry.__index = Registry
+
+local POSITIONS = { source = true, named = true, address = true, none = true }
+local SCOPES = { buffer = true, global = true }
+
+local function check_fn(name, fn)
+	if fn ~= nil and type(fn) ~= "function" then
+		error(Err.new("invalid_descriptor", "descriptor." .. name .. " must be a function"), 3)
+	end
+end
+
+local function normalize(name, d)
+	if type(d) ~= "table" then
+		error(Err.new("invalid_descriptor", "descriptor must be a table", { name = name }), 3)
+	end
+	if type(d.request) ~= "string" then
+		error(Err.new("invalid_descriptor", "descriptor.request is required", { name = name }), 3)
+	end
+	local position = d.position or "none"
+	if not POSITIONS[position] then
+		error(Err.new("invalid_descriptor", "bad position: " .. tostring(position), { name = name }), 3)
+	end
+	local scope = d.scope or (position == "source" and "buffer" or "global")
+	if not SCOPES[scope] then
+		error(Err.new("invalid_descriptor", "bad scope: " .. tostring(scope), { name = name }), 3)
+	end
+	if scope == "buffer" and position ~= "source" then
+		error(
+			Err.new("invalid_descriptor", "buffer-scoped kind must be positional (source)", { name = name }),
+			3
+		)
+	end
+	check_fn("encode", d.encode)
+	check_fn("decode", d.decode)
+	check_fn("validate", d.validate)
+	if d.available ~= nil and type(d.available) ~= "function" then
+		error(Err.new("invalid_descriptor", "descriptor.available must be a function"), 3)
+	end
+	local persist = d.persist or {}
+	if type(persist) ~= "table" then
+		error(Err.new("invalid_descriptor", "descriptor.persist must be a string list"), 3)
+	end
+	return {
+		name = name,
+		label = d.label or name,
+		position = position,
+		scope = scope,
+		request = d.request,
+		capability = d.capability,
+		encode = d.encode or function(bp)
+			return bp.payload
+		end,
+		decode = d.decode,
+		validate = d.validate or function()
+			return true
+		end,
+		available = d.available,
+		persist = persist,
+		required = d.required or {},
+		-- 同 request + 同 scope 的 kind 合并成一个 DAP 请求（column 与 source 即此例）
+		group_key = d.request .. "::" .. scope,
+		-- 仅用于展示/排序
+		order = d.order or 100,
+	}
+end
+
+function M.new()
+	return setmetatable({ _kinds = {}, _by_group = {} }, Registry)
+end
+
+function Registry:register(name, descriptor)
+	if type(name) ~= "string" or name == "" then
+		error(Err.new("invalid_descriptor", "kind name must be a non-empty string"), 2)
+	end
+	if self._kinds[name] then
+		error(Err.new("duplicate_kind", "kind already registered: " .. name), 2)
+	end
+	local d = normalize(name, descriptor)
+	self._kinds[name] = d
+	local g = self._by_group[d.group_key]
+	if not g then
+		g = {}
+		self._by_group[d.group_key] = g
+	end
+	table.insert(g, d)
+	table.sort(g, function(a, b)
+		if a.order ~= b.order then
+			return a.order < b.order
+		end
+		return a.name < b.name
+	end)
+	return d
+end
+
+function Registry:get(name)
+	return self._kinds[name]
+end
+
+function Registry:descriptor(name)
+	local d = self._kinds[name]
+	if not d then
+		error(Err.new("unknown_kind", "unknown breakpoint kind: " .. tostring(name)), 2)
+	end
+	return d
+end
+
+function Registry:kinds()
+	local out = {}
+	for _, d in pairs(self._kinds) do
+		table.insert(out, d)
+	end
+	table.sort(out, function(a, b)
+		if a.order ~= b.order then
+			return a.order < b.order
+		end
+		return a.name < b.name
+	end)
+	return out
+end
+
+---@return { key:string, request:string, scope:string, kinds:dap_core.BreakpointKind[] }[]
+function Registry:groups()
+	local out = {}
+	for key, kinds in pairs(self._by_group) do
+		table.insert(out, {
+			key = key,
+			request = kinds[1].request,
+			scope = kinds[1].scope,
+			kinds = kinds,
+		})
+	end
+	table.sort(out, function(a, b)
+		return a.key < b.key
+	end)
+	return out
+end
+
+function Registry:group_of(kind)
+	local d = self._kinds[kind]
+	return d and d.group_key or nil
+end
+
+--- 该类型在当前能力下是否可用
+function Registry:enabled_for(kind, caps)
+	local d = self._kinds[kind]
+	if not d then
+		return false
+	end
+	if d.capability and caps and not caps:supports(d.capability) then
+		return false
+	end
+	if d.available and not d.available(caps) then
+		return false
+	end
+	return true
+end
+
+return M

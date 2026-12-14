@@ -1,0 +1,144 @@
+-- tests/spec_breakpoint.lua
+local Registry = require("dap-core.breakpoint.registry")
+local Store = require("dap-core.breakpoint.store")
+local types = require("dap-core.breakpoint")
+local Caps = require("dap-core.capabilities")
+
+local function registry()
+	return types.register_defaults(Registry.new())
+end
+
+local function store(reg)
+	return Store.new({ registry = reg })
+end
+
+describe("breakpoint registry", function()
+	it("registers the built-in kinds", function()
+		local reg = registry()
+		for _, name in ipairs({ "source", "column", "function", "data", "instruction" }) do
+			assert_true(reg:get(name) ~= nil, "missing kind " .. name)
+		end
+	end)
+
+	it("groups kinds that share request+scope", function()
+		local reg = registry()
+		assert_eq(reg:get("source").group_key, reg:get("column").group_key)
+		assert_eq("setBreakpoints::buffer", reg:get("source").group_key)
+		assert_eq("setFunctionBreakpoints::global", reg:get("function").group_key)
+	end)
+
+	it("rejects duplicate and malformed descriptors", function()
+		local reg = registry()
+		local ok, err = pcall(function()
+			reg:register("source", types.types.source)
+		end)
+		assert_false(ok)
+		assert_true(tostring(err):find("duplicate_kind") ~= nil, tostring(err))
+
+		ok, err = pcall(function()
+			reg:register("broken", { position = "nope" })
+		end)
+		assert_false(ok)
+		assert_true(tostring(err):find("invalid_descriptor") ~= nil, tostring(err))
+	end)
+
+	it("gates kinds on capabilities", function()
+		local reg = registry()
+		local caps = Caps.new({ supportsFunctionBreakpoints = true })
+		assert_true(reg:enabled_for("function", caps))
+		assert_false(reg:enabled_for("data", caps))
+		assert_true(reg:enabled_for("source", caps), "source needs no capability")
+		assert_false(reg:enabled_for("function", Caps.new(nil)), "unknown capabilities = unsupported")
+	end)
+end)
+
+describe("breakpoint store", function()
+	it("validates payloads via the descriptor", function()
+		local s = store(registry())
+		local bp, err = s:add("source", { line = 3 })
+		assert_eq(nil, bp)
+		assert_eq("invalid_payload", err.code)
+
+		bp, err = s:add("source", { source = { path = "/tmp/a.lua" }, line = 0 })
+		assert_eq(nil, bp)
+		assert_eq("payload.line must be a positive number", err.message)
+
+		bp, err = s:add("source", { source = { path = "/tmp/a.lua" } })
+		assert_eq(nil, bp)
+		assert_eq("missing required field: line", err.message)
+	end)
+
+	it("dedupes equivalent breakpoints", function()
+		local s = store(registry())
+		local payload = { source = { path = "/tmp/a.lua" }, line = 7 }
+		local first = s:add("source", payload)
+		local second, err = s:add("source", payload)
+		assert_eq(first.id, second.id)
+		assert_eq("duplicate", err.code)
+		assert_eq(1, #s:list("source"))
+	end)
+
+	it("keeps enabled and status orthogonal", function()
+		local s = store(registry())
+		local bp = s:add("function", { name = "main" })
+		assert_true(bp.enabled)
+		assert_eq("pending", bp.status)
+		s:set_status(bp.id, "verified")
+		s:set_enabled(bp.id, false)
+		assert_eq("verified", s:get(bp.id).status)
+		assert_false(s:get(bp.id).enabled)
+		local ok, err = s:set_status(bp.id, "bogus")
+		assert_eq(nil, ok)
+		assert_eq("invalid_status", err.code)
+	end)
+
+	it("only projects enabled breakpoints into groups", function()
+		local reg = registry()
+		local s = store(reg)
+		local a = s:add("source", { source = { path = "/tmp/a.lua" }, line = 1 })
+		s:add("source", { source = { path = "/tmp/a.lua" }, line = 2 })
+		s:set_enabled(a.id, false)
+		local groups = s:by_group(reg)
+		assert_eq(1, #groups["setBreakpoints::buffer"])
+		assert_eq(0, #groups["setFunctionBreakpoints::global"])
+	end)
+
+	it("removes without touching other kinds", function()
+		local s = store(registry())
+		local a = s:add("source", { source = { path = "/tmp/a.lua" }, line = 1 })
+		s:add("function", { name = "f" })
+		assert_true(s:remove(a.id) ~= nil)
+		assert_eq(0, #s:list("source"))
+		assert_eq(1, #s:list("function"))
+		assert_eq(nil, s:remove(a.id))
+	end)
+
+	it("exports only persisted fields and imports them back", function()
+		local reg = registry()
+		local s = store(reg)
+		s:add("source", {
+			source = { path = "/tmp/a.lua", name = "a.lua" },
+			line = 5,
+			column = 2,
+			condition = "x > 1",
+			noise = "should not persist",
+		})
+		local data = s:export()
+		assert_eq(nil, data.source[1].payload.noise)
+		assert_eq("x > 1", data.source[1].payload.condition)
+
+		local s2 = store(reg)
+		local res = s2:import(data)
+		assert_eq(1, #res.added)
+		assert_eq(5, res.added[1].payload.line)
+	end)
+
+	it("snapshot is plain data", function()
+		local s = store(registry())
+		s:add("instruction", { instruction_reference = "0x10", offset = 4 })
+		local snap = s:snapshot()
+		assert_true(snap.version > 0)
+		assert_eq(1, #snap.kinds.instruction)
+		assert_eq("0x10", snap.kinds.instruction[1].payload.instruction_reference)
+	end)
+end)

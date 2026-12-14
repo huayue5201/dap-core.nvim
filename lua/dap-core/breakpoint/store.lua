@@ -1,0 +1,281 @@
+-- dap-core/breakpoint/store.lua
+-- 唯一事实来源（P1）。
+--
+-- 不变量：
+--   * 每个断点有稳定 id，由 store 分配，永不复用；
+--   * enabled 与 status 正交：enabled 是用户意图，status 是 adapter 反馈；
+--   * 删除/禁用不改变 id，UI 可以安全地持有 id 做增量更新；
+--   * store 不认识 sign、buffer 变量、窗口。位置信息只是 payload 里的数据。
+
+local Err = require("dap-core.error")
+local util = require("dap-core.util")
+
+local M = {}
+
+local Store = {}
+Store.__index = Store
+
+local STATUS = {
+	pending = true,
+	verified = true,
+	rejected = true,
+	error = true,
+	unsupported = true,
+}
+
+M.STATUS = STATUS
+
+---@param opts table? { registry = Registry, bus = Bus }
+function M.new(opts)
+	opts = opts or {}
+	return setmetatable({
+		_registry = opts.registry,
+		_bus = opts.bus,
+		_by_id = {},
+		_by_kind = {}, -- kind -> { bp, ... } 有序
+		_version = 0,
+		_seq = 0,
+	}, Store)
+end
+
+function Store:version()
+	return self._version
+end
+
+function Store:_bump(kind, ev, bp)
+	self._version = self._version + 1
+	if self._bus then
+		self._bus:emit(ev, { version = self._version, kind = kind, breakpoint = bp })
+	end
+end
+
+---@return dap_core.Breakpoint? bp, table? err
+function Store:add(kind, payload, opts)
+	opts = opts or {}
+	local d = self._registry and self._registry:get(kind)
+	if not d then
+		return nil, Err.new("unknown_kind", "unknown breakpoint kind: " .. tostring(kind))
+	end
+	for _, f in ipairs(d.required) do
+		if payload[f] == nil or payload[f] == "" then
+			return nil, Err.new("invalid_payload", "missing required field: " .. f, { kind = kind, field = f })
+		end
+	end
+	local ok, msg = d.validate(payload)
+	if not ok then
+		return nil, Err.new("invalid_payload", msg or "invalid payload", { kind = kind })
+	end
+	-- 去重：同 kind 同 payload 的等价断点合并（避免连按两次产生两条）
+	for _, bp in ipairs(self._by_kind[kind] or {}) do
+		if self:_same(bp, payload) then
+			return bp, Err.new("duplicate", "equivalent breakpoint already exists", { id = bp.id })
+		end
+	end
+
+	self._seq = self._seq + 1
+	local bp = {
+		id = opts.id or string.format("%s:%d", kind, self._seq),
+		kind = kind,
+		payload = util.copy(payload),
+		status = opts.status or "pending",
+		enabled = opts.enabled ~= false,
+		origin = opts.origin, -- { bufnr, line, column } | { source = "ai" } | ...
+		adapter_id = opts.adapter_id,
+		session_id = opts.session_id,
+		created_at = opts.created_at,
+		updated_at = opts.updated_at,
+	}
+	local list = self._by_kind[kind]
+	if not list then
+		list = {}
+		self._by_kind[kind] = list
+	end
+	table.insert(list, bp)
+	self._by_id[bp.id] = bp
+	self:_bump(kind, "breakpoint.added", bp)
+	return bp
+end
+
+function Store:_same(bp, payload)
+	return util.deep_equal(bp.payload, payload)
+end
+
+function Store:get(id)
+	return self._by_id[id]
+end
+
+---@param kind string?
+---@param filter fun(bp):boolean?
+---@return dap_core.Breakpoint[]
+function Store:list(kind, filter)
+	local out = {}
+	local kinds = kind and { kind } or util.keys(self._by_kind)
+	for _, k in ipairs(kinds) do
+		for _, bp in ipairs(self._by_kind[k] or {}) do
+			if not filter or filter(bp) then
+				table.insert(out, bp)
+			end
+		end
+	end
+	return out
+end
+
+--- 按注册表分组返回：group_key -> { bp }
+--- 只包含 enabled 的断点：禁用语义 = 不下发给 adapter
+function Store:by_group(registry)
+	local out = {}
+	for _, d in ipairs(registry:kinds()) do
+		local g = out[d.group_key]
+		if not g then
+			g = {}
+			out[d.group_key] = g
+		end
+		for _, bp in ipairs(self._by_kind[d.name] or {}) do
+			if bp.enabled then
+				table.insert(g, bp)
+			end
+		end
+	end
+	return out
+end
+
+---@param id string
+---@param patch table  payload 字段的浅合并
+function Store:patch(id, patch)
+	local bp = self._by_id[id]
+	if not bp then
+		return nil, Err.new("unknown_breakpoint", "no breakpoint with id " .. tostring(id))
+	end
+	local d = self._registry:descriptor(bp.kind)
+	local next_payload = util.merge(bp.payload, patch)
+	local ok, msg = d.validate(next_payload)
+	if not ok then
+		return nil, Err.new("invalid_payload", msg or "invalid payload", { id = id })
+	end
+	bp.payload = next_payload
+	bp.updated_at = os.time()
+	self:_bump(bp.kind, "breakpoint.updated", bp)
+	return bp
+end
+
+function Store:set_enabled(id, enabled)
+	local bp = self._by_id[id]
+	if not bp then
+		return nil, Err.new("unknown_breakpoint", "no breakpoint with id " .. tostring(id))
+	end
+	if bp.enabled ~= enabled then
+		bp.enabled = enabled
+		self:_bump(bp.kind, "breakpoint.updated", bp)
+	end
+	return bp
+end
+
+function Store:set_status(id, status, detail)
+	local bp = self._by_id[id]
+	if not bp then
+		return nil, Err.new("unknown_breakpoint", "no breakpoint with id " .. tostring(id))
+	end
+	if not STATUS[status] then
+		return nil, Err.new("invalid_status", "unknown status: " .. tostring(status))
+	end
+	if bp.status ~= status or detail ~= nil then
+		bp.status = status
+		bp.status_detail = detail
+		self:_bump(bp.kind, "breakpoint.status", bp)
+	end
+	return bp
+end
+
+function Store:remove(id)
+	local bp = self._by_id[id]
+	if not bp then
+		return nil
+	end
+	self._by_id[id] = nil
+	local list = self._by_kind[bp.kind]
+	for i = #list, 1, -1 do
+		if list[i].id == id then
+			table.remove(list, i)
+		end
+	end
+	if #list == 0 then
+		self._by_kind[bp.kind] = nil
+	end
+	self:_bump(bp.kind, "breakpoint.removed", bp)
+	return bp
+end
+
+function Store:clear(kind)
+	local kinds = kind and { kind } or util.keys(self._by_kind)
+	local removed = {}
+	for _, k in ipairs(kinds) do
+		for _, bp in ipairs(self._by_kind[k] or {}) do
+			table.insert(removed, bp)
+			self._by_id[bp.id] = nil
+		end
+		self._by_kind[k] = nil
+	end
+	if #removed > 0 then
+		self._bump(kind, "breakpoint.cleared", nil)
+	end
+	return removed
+end
+
+--- 可序列化快照（UI / AI 读这个，不读内部表）
+function Store:snapshot()
+	local kinds = {}
+	for _, k in ipairs(util.keys(self._by_kind)) do
+		local list = {}
+		for _, bp in ipairs(self._by_kind[k]) do
+			table.insert(list, util.copy(bp))
+		end
+		kinds[k] = list
+	end
+	return { version = self._version, kinds = kinds }
+end
+
+--- 持久化：只导出描述符白名单内的字段（P2 的 persist）
+function Store:export()
+	local out = {}
+	for _, d in ipairs(self._registry:kinds()) do
+		local list = {}
+		for _, bp in ipairs(self._by_kind[d.name] or {}) do
+			table.insert(list, {
+				payload = util.pick(bp.payload, d.persist),
+				enabled = bp.enabled,
+				origin = bp.origin,
+			})
+		end
+		if #list > 0 then
+			out[d.name] = list
+		end
+	end
+	return out
+end
+
+---@param data table export() 的产物
+---@param strict boolean? 失败是否整体报错
+function Store:import(data, strict)
+	local added, failed = {}, {}
+	for kind, list in pairs(data or {}) do
+		if self._registry:get(kind) then
+			for _, item in ipairs(list) do
+				local bp, err = self:add(kind, item.payload, {
+					enabled = item.enabled,
+					origin = item.origin,
+				})
+				if bp and not err then
+					table.insert(added, bp)
+				elseif err then
+					table.insert(failed, { kind = kind, payload = item.payload, err = err })
+				end
+			end
+		end
+	end
+	if strict and #failed > 0 then
+		return nil, Err.new("import_failed", "some breakpoints could not be imported", { failed = failed })
+	end
+	return { added = added, failed = failed }
+end
+
+return M
