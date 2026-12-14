@@ -23,6 +23,50 @@ end
 local Transport = {}
 Transport.__index = Transport
 
+-- ── kind 注册表 ──────────────────────────────────────────────────────────
+-- core 只认"kind 名字 → 打开函数"这张表，不认识任何具体传输方式背后的名字：
+-- stdio / tcp / spawn_tcp 都只是内建条目，websocket、named pipe 之类可以
+-- 从外面 register_kind 进来，session 那边不用改一行。
+local kinds = {}
+
+--- 打开一个传输。
+---@param name string
+---@param open fun(spec:table, handlers:table): table?, table?
+function M.register_kind(name, open)
+	if type(name) ~= "string" or name == "" then
+		error(Err.new("invalid_kind", "transport kind name is required"), 2)
+	end
+	if type(open) ~= "function" then
+		error(Err.new("invalid_kind", "transport kind opener must be a function", { kind = name }), 2)
+	end
+	kinds[name] = open
+	return M
+end
+
+function M.kind_names()
+	local out = {}
+	for name in pairs(kinds) do
+		out[#out + 1] = name
+	end
+	table.sort(out)
+	return out
+end
+
+--- 按 spec.kind 打开传输。handlers 是 { on_data, on_error, on_exit(code, reason) }。
+--- 各 kind 自己决定 exit 的 reason（本地子进程退出和远端连接断开不是一回事）。
+---@return table? transport, table? err
+function M.open(spec, handlers)
+	local open = kinds[spec.kind]
+	if not open then
+		return nil,
+			Err.new("invalid_spec", "unknown transport kind", {
+				kind = spec.kind,
+				kinds = M.kind_names(),
+			})
+	end
+	return open(spec, handlers)
+end
+
 ---@param opts { on_data: fun(bytes:string), on_exit: fun(code:integer), on_error: fun(err:table) }
 function M.base(opts)
 	return setmetatable({
@@ -218,6 +262,45 @@ function M.spawn_tcp(cmd, args, opts)
 	self._starting = false
 	return setmetatable(self, SpawnTcp)
 end
+
+-- 内建 kind：三个开放函数都长成 (spec, handlers) -> transport|nil, err
+M.register_kind("stdio", function(spec, h)
+	return M.stdio(spec.command, spec.args or {}, {
+		cwd = spec.cwd,
+		env = spec.env,
+		on_data = h.on_data,
+		on_exit = function(code)
+			h.on_exit(code, "adapter_exited")
+		end,
+		on_error = h.on_error,
+	})
+end)
+
+M.register_kind("tcp", function(spec, h)
+	return M.tcp(spec.host or "127.0.0.1", spec.port, {
+		on_data = h.on_data,
+		on_exit = function(code)
+			h.on_exit(code, "remote_closed")
+		end,
+		on_error = h.on_error,
+	})
+end)
+
+M.register_kind("spawn_tcp", function(spec, h)
+	return M.spawn_tcp(spec.command, spec.args or {}, {
+		cwd = spec.cwd,
+		env = spec.env,
+		port_placeholder = spec.port_placeholder,
+		ready_pattern = spec.ready_pattern,
+		ready_timeout = spec.ready_timeout,
+		retries = spec.retries,
+		on_data = h.on_data,
+		on_exit = function(code)
+			h.on_exit(code, "adapter_exited")
+		end,
+		on_error = h.on_error,
+	})
+end)
 
 local function pick_port()
 	local luv = get_uv()

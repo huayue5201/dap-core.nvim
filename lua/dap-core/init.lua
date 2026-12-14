@@ -69,6 +69,14 @@ end
 
 function M.setup(opts)
 	opts = opts or {}
+	-- 内建 adapter 描述符在补充模块里（core 不认识具体 adapter 名字）。
+	-- 没装 dap-ext 也能用 core，只是没有开箱可用的 adapter。
+	if opts.builtin_adapters ~= false then
+		local ok, ext = pcall(require, "dap-ext.adapters")
+		if ok and type(ext.install) == "function" then
+			ext.install()
+		end
+	end
 	env_mod.configure(opts.env)
 	log.configure(opts.log)
 	local bus = Bus.new()
@@ -748,6 +756,19 @@ end
 
 function M.adapters()
 	return M._ensure().adapters.list()
+end
+
+--- 注册一种传输方式（stdio / tcp / spawn_tcp 是内建的）。
+--- 这是 core 唯一暴露的"传输扩展点"：websocket、named pipe 之类从这里进来。
+---@param name string
+---@param open fun(spec:table, handlers:table): table?, table?
+function M.register_transport(name, open)
+	return require("dap-core.transport").register_kind(name, open)
+end
+
+--- 已注册的传输方式名字（排好序）。
+function M.transports()
+	return require("dap-core.transport").kind_names()
 end
 
 --- 文件类型 → 配置名的映射。

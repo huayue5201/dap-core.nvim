@@ -102,7 +102,8 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `session(id?)` / `sessions()` | 活跃会话 / 所有登记会话（含已 detached 的"上次会话"） |
 | `launch(target, overrides)` | 按名字 / 下标 / 表启动，做变量替换与 adapter 解析 |
 | `configurations()` | 配置列表（给 UI 做 picker；core 自己从不弹窗） |
-| `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来） |
+| `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来）；内建描述符在 `dap-ext/adapters/`，`setup()` 会自动装 |
+| `register_transport(name, open)` / `transports()` | 传输方式的唯一扩展点：`stdio` / `tcp` / `spawn_tcp` 是内建条目，`websocket` 之类从这里进来 |
 | `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
 | `register_breakpoint_kind(desc)` | 扩展点：新增一种断点类型只需注册描述符（可运行的例子见 `examples/assert-kind/`） |
 | `save_breakpoints(path?)` / `load_breakpoints(path?)` | 断点落盘（`setup{ breakpoint_file = path }` 则自动读、变更自动写） |
@@ -247,7 +248,7 @@ end)
 | `dap-ui`：查询入口（异常详情 / 跳转目标 / 补全 / 反汇编 / 读内存 / 数据断点） | 可用 |
 | `dap-ai`：提示模板（`ai.prompt("explain_stop")`）、上下文分页（`frame_offset` / `var_offset`） | 可用 |
 | `dap-mcp`：把工具表暴露成 MCP server 的示例（纯函数 `handle`） | 可用（`examples/mcp`） |
-| 内置 adapter 描述符：debugpy / delve / lldb-dap / codelldb / netcoredbg / jdtls | 可用（只描述启动命令，不装东西） |
+| 内置 adapter 描述符：debugpy / delve / lldb-dap / codelldb / netcoredbg / jdtls | 可用（在 `lua/dap-ext/adapters/`，core 里不含这些名字；只描述启动命令，不装东西） |
 | 实测能调试的语言 | **Python（debugpy 1.8）**、**Go（delve 1.27）**、**Rust（lldb-dap，Xcode CLT 自带那份）** 有端到端集成测试；C/C++ 同一个 lldb-dap 描述符可直接用（未单独测），JS/C#/Java 未验证 |
 | 传输方式 | `stdio`（debugpy/lldb-dap/codelldb…）、`tcp`（attach 到已有端口）、`spawn_tcp`（adapter 自己是 server：起进程 → 等它报"在听了" → 连上去，delve 用它） |
 | `doc/dap-core.txt`（`:help dap-core`）、`plugin/` 加载器、CI | 可用 |

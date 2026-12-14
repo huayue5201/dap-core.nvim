@@ -120,6 +120,7 @@ for _, spec in ipairs({
 	"spec_multi",
 	"spec_watch",
 	"spec_env",
+	"spec_boundary",
 	"spec_var",
 	"spec_sourcemap",
 	"spec_keys",

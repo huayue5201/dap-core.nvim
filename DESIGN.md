@@ -153,7 +153,8 @@ core.resolve(anchor)    -> table     -- 位置 → 已有断点 + 可建类型�
 core.on(event, fn)      -> handle    -- 订阅，返回可取消的 handle
 core.launch(target, overrides) -> ok, err        -- 配置名/下标/表 → 会话
 core.configurations()   -> table    -- picker 的数据源（core 不弹窗）
-core.register_adapter(def)  -> def, err          -- 新增一种 adapter 的传输方式
+core.register_adapter(def)  -> def, err          -- 注册一种 adapter 描述符（数据）
+core.register_transport(name, open)              -- 注册一种传输方式（机制）
 core.register_breakpoint_kind(name, descriptor)  -- 断点类型的唯一扩展公开点
 ```
 
@@ -176,6 +177,7 @@ core.apply({ type = "session.request", command = "evaluate", arguments = {...} }
 - 不做 keymap 与 command（只提供 intent 名，映射由 UI 层决定）
 - 不做 adapter 安装器（不探测 vscode 扩展目录、不查版本）
 - core 不读 launch.json 文件（读取在可选层 `lua/dap-ext/launchjson.lua`；core 只做变量替换、命名配置、传输解析）
+- core 里不出现具体 adapter 的名字：`debugpy` / `delve` / `lldb` 这些只允许在 `lua/dap-ext/adapters/` 与 `examples/` 里。core 出现的字符串只能是枚举（`"stdio"`、`"launch"`）或能力名。判定规则由 `tests/spec_boundary.lua` 守着
 - 不做"自动跳转到停止处"这类用户策略（core 只发 `session.stopped` 事件）
 - 不做多会话的"复杂调度"（已支持多个并行会话与按会话投递断点；但不做权限、
   分组、依赖顺序这类调试器编排 —— 那属于 UI 的会话管理）

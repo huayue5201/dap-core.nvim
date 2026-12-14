@@ -9,6 +9,9 @@
 --
 -- 显式不做：安装器、版本检测、"从 vscode 目录里找 adapter"。
 -- 那些属于发行版策略；core 只认一条"能从 stdio/tcp 说 DAP"的命令。
+--
+-- 也显式不放内建 adapter 描述符：debugpy/delve/lldb 这些名字属于「补充模块」
+-- （lua/dap-ext/adapters），core 里出现的字符串只能是 kind 之类的枚举。
 
 local Err = require("dap-core.error")
 local util = require("dap-core.util")
@@ -200,97 +203,12 @@ function M.resolve(type_name, config, ctx)
 	return spec
 end
 
---- 仅供测试/热重载：清掉全部注册，再装内置。
+--- 仅供测试/热重载：清掉全部注册。
+--- 内建描述符不在 core 里（core 不认识具体 adapter），装它们用
+--- `require("dap-ext.adapters").install()`；`core.setup()` 会自动装。
 function M.reset()
 	defs = {}
-	M.install_builtin()
 	return M
 end
-
-function M.install_builtin()
-	M.register({
-		type = "debugpy",
-		command = "python3",
-		args = { "-m", "debugpy.adapter" },
-		default_request = "launch",
-		aliases = { "python" },
-	})
-	M.register({
-		type = "delve",
-		-- dlv dap 是 TCP server，不走 stdio：自己挑端口、把 ${port} 填进 --listen
-		command = "dlv",
-		args = { "dap", "--listen=127.0.0.1:{port}" },
-		transport = {
-			kind = "spawn_tcp",
-			command = "dlv",
-			args = { "dap", "--listen=127.0.0.1:{port}" },
-			ready_pattern = "DAP server listening",
-		},
-		-- delve 的 stdin 不是 tty（nvim 里 spawn 出来的进程拿不到终端）：
-		-- 不加这个，dlv 会在启动被调试程序时直接失败，只打一行 "Type 'dlv help' …"。
-		prepare = function(config)
-			config.arguments = config.arguments or {}
-			if config.arguments.allowNonTerminalInteractive == nil then
-				config.arguments.allowNonTerminalInteractive = true
-			end
-			return config
-		end,
-		default_request = "launch",
-		aliases = { "go", "dlv" },
-	})
-	-- 下面这些只描述"怎么启动"，不负责安装；命令不在 PATH 上时由 transport 报错，
-	-- 错误消息里会带 command 名字，用户自己去装。
-	M.register({
-		type = "lldb",
-		-- lldb-dap 常常不在 PATH 上（macOS 的 Xcode CLT 自带一份，homebrew llvm 另一份），
-		-- 所以 transport 用函数形式按顺序探测；都不在就退回 "lldb-dap" 让用户自己配。
-		transport = function()
-			local candidates = {
-				"lldb-dap",
-				"/Library/Developer/CommandLineTools/usr/bin/lldb-dap",
-				"/opt/homebrew/opt/llvm/bin/lldb-dap",
-				"/usr/local/opt/llvm/bin/lldb-dap",
-				"/usr/lib/llvm/bin/lldb-dap",
-			}
-			local found = "lldb-dap"
-			if vim and vim.fn and vim.fn.executable then
-				for _, p in ipairs(candidates) do
-					if vim.fn.executable(p) == 1 then
-						found = p
-						break
-					end
-				end
-			end
-			return { kind = "stdio", command = found, args = {} }
-		end,
-		command = "lldb-dap",
-		default_request = "launch",
-		aliases = { "lldb-dap" },
-	})
-	M.register({
-		type = "codelldb",
-		-- 有些发行版默认走 tcp（codelldb --port 0），那种情况用户用 command/transport 覆盖
-		command = "codelldb",
-		default_request = "launch",
-		aliases = { "rust", "cpp", "c" },
-	})
-	M.register({
-		type = "netcoredbg",
-		command = "netcoredbg",
-		args = { "--interpreter=vscode" },
-		default_request = "launch",
-		aliases = { "csharp", "dotnet" },
-	})
-	M.register({
-		type = "jdtls",
-		command = "java",
-		args = { "-jar", "jdtls-dap.jar" },
-		default_request = "attach",
-		aliases = { "java" },
-	})
-	return M
-end
-
-M.install_builtin()
 
 return M

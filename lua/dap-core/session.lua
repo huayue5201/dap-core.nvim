@@ -131,7 +131,7 @@ end
 
 ---@param spec table
 --- {
----   type = "debugpy", name = "py",
+---   type = "<adapterID>", name = "my-config",
 ---   request = "launch"|"attach",
 ---   arguments = {...},
 ---   transport = { kind = "stdio", command = ..., args = {...}, cwd = ..., env = ... }
@@ -243,40 +243,18 @@ function Session:_spawn(spec)
 		end
 		self:_emit("session.error", { stage = "transport", err = e })
 	end
-	if spec.kind == "tcp" then
-		local t = Transport.tcp(spec.host or "127.0.0.1", spec.port, {
-			on_data = on_data,
-			on_exit = function(code)
-				on_exit(code, "remote_closed")
-			end,
-			on_error = on_error,
-		})
-		return t:start()
-	end
-	if spec.kind == "spawn_tcp" then
-		local t = Transport.spawn_tcp(spec.command, spec.args, {
-			cwd = spec.cwd,
-			env = spec.env,
-			on_data = on_data,
-			on_exit = function(code)
-				on_exit(code, "adapter_exited")
-			end,
-			on_error = on_error,
-		})
-		return t:start()
-	end
-	if spec.kind ~= "stdio" then
-		return nil, Err.new("invalid_spec", "transport.kind must be stdio|tcp|spawn_tcp")
-	end
-	local t = Transport.stdio(spec.command, spec.args, {
-		cwd = spec.cwd,
-		env = spec.env,
+	-- core 不认识具体的传输方式：名字 → 开放函数这张表在 transport.lua 里，
+	-- 各 kind 自己决定 on_exit 的 reason（本地进程退出 vs 远端断开）。
+	local t, terr = Transport.open(spec, {
 		on_data = on_data,
-		on_exit = function(code)
-			on_exit(code, "adapter_exited")
+		on_exit = function(code, reason)
+			on_exit(code, reason)
 		end,
 		on_error = on_error,
 	})
+	if not t then
+		return nil, terr
+	end
 	return t:start()
 end
 

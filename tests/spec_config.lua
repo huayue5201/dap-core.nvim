@@ -3,6 +3,9 @@
 
 local Config = require("dap-core.config")
 local Adapters = require("dap-core.adapters")
+-- 内建描述符（debugpy/delve/…）不在 core 里，这里显式装一次：
+-- 本文件是唯一需要"内置描述符长什么样"的 core 侧测试。
+require("dap-ext.adapters").install()
 local log = require("dap-core.log")
 local intent = require("dap-core.intent")
 local Bus = require("dap-core.bus")
