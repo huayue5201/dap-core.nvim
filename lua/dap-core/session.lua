@@ -441,6 +441,15 @@ function Session:completions(args, cb)
 	}, cb)
 end
 
+--- 单步目标（supportsStepInTargetsRequest）：UI 用它做"step into 哪一个"的选择
+function Session:step_in_targets(frame_id, cb)
+	return self:request("stepInTargets", { frameId = frame_id }, function(err, body)
+		if cb then
+			cb(err, body and body.targets, body)
+		end
+	end)
+end
+
 --- 当前异常的详细信息（supportsExceptionInfoRequest）
 function Session:exception_info(thread_id, cb)
 	return self:request("exceptionInfo", { threadId = thread_id }, cb)

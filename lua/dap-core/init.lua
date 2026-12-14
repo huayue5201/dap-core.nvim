@@ -46,6 +46,33 @@ function M.setup(opts)
 		s:on_configure(function(done)
 			bps.sync:flush_now(done)
 		end, 10)
+
+		-- startDebugging（js-debug / dlv 的子进程调试）：adapter 反向请求带一份配置，
+		-- 客户端负责把它变成"另一个会话"。core 已有会话工厂，所以这里只是接线。
+		s:on_request(function(req, respond)
+			if req.command ~= "startDebugging" then
+				return nil
+			end
+			local cfg = req.arguments and req.arguments.configuration
+			if type(cfg) ~= "table" or type(cfg.type) ~= "string" then
+				return nil
+			end
+			local spec, err = Adapters.resolve(cfg.type, cfg, ctx.config_context())
+			if not spec then
+				bus:emit("session.error", { stage = "start_debugging", err = err })
+				return false
+			end
+			local child = new_session()
+			child.parent_id = s.id
+			local ok, serr = child:start(spec)
+			if not ok then
+				bus:emit("session.error", { stage = "start_debugging", err = serr })
+				return false
+			end
+			bus:emit("session.child_started", { session_id = child.id, parent_id = s.id })
+			respond(true, {})
+			return true
+		end)
 		-- 会话结束：从登记表与 sync 的投递列表里摘掉，活跃会话退到还活着的那个
 		bus:on("session.closed", function(p)
 			-- reason == "restart" 只是同一会话换了个 adapter 进程，登记与投递都保留
@@ -189,6 +216,7 @@ end
 local function session_view(s)
 	return {
 		id = s.id,
+		parent_id = s.parent_id,
 		adapter = s.adapter and {
 			type = s.adapter.type,
 			name = s.adapter.name,
@@ -312,7 +340,7 @@ end
 
 --- 异步只读查询。core 只做协议层封装，不做语义（不回跳转、不弹窗）。
 --- name ∈ threads | stack_trace | scopes | variables | evaluate | source | modules |
----        loaded_sources | goto_targets | completions | exception_info | disassemble |
+---        loaded_sources | goto_targets | step_in_targets | completions | exception_info | disassemble |
 ---        read_memory | breakpoint_locations | configurations | request
 local function pick_session(c, args)
 	if type(args) == "table" and args.session_id then
@@ -376,6 +404,8 @@ function M.query(name, args, cb)
 		return s:goto_targets(args, cb)
 	elseif name == "completions" then
 		return s:completions(args, cb)
+	elseif name == "step_in_targets" then
+		return s:step_in_targets(args.frame_id, cb)
 	elseif name == "exception_info" then
 		return s:exception_info(args.thread_id, cb)
 	elseif name == "disassemble" then
