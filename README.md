@@ -226,6 +226,7 @@ end)
 | `dap-ui`：面板（线程 / 栈 / 变量 / 断点 / 监视 / 输出）、hover、inline values | 可用 |
 | 监视表达式（core 持有 + 停住自动求值 + 落盘） | 可用 |
 | 标准键位（`dap-ui.keymaps`，显式启用） | 可用 |
+| 集成终端（`runInTerminal` → nvim 终端窗口） | 可用 |
 | `dap-ui`：断点编辑表单（条件 / 命中 / 日志点）、异常断点 picker | 可用 |
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
