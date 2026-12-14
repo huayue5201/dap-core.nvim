@@ -125,6 +125,8 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 ```lua
 core.apply({ type = "breakpoint.toggle_at", anchor = { path = file, line = 12 } })
 core.apply({ type = "breakpoint.toggle_at", anchor = { path = file, line = 12, column = 4 }, kind = "column" })
+-- 改条件/日志点：patch 只合并不删，清空要显式 unset
+core.apply({ type = "breakpoint.patch", id = bp.id, payload = { condition = "x > 0" }, unset = { "log_message" } })
 ```
 
 事件：`session.state` `session.stopped` `session.continued` `session.terminated`
@@ -239,7 +241,7 @@ require("dap-ui").setup({
 })
 vim.opt.statusline:append("%{v:lua.require'dap-ui'.status()}")
 
-require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel|hover|repl
+require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel|hover|repl|edit|exceptions
 ```
 
 符号：`●` verified、`◐` pending、`✕` rejected、`!` error、`⊘` unsupported、`○` disabled；
@@ -257,6 +259,11 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 输出：面板第三个 section（`输出`）收 `session.output` + adapter 的吞输出（stdout/stderr 按 category 染色）。
 `e` 或 `:DapCoreUI repl` 输入表达式（`context="repl"`，用当前选中帧求值），`c` 清空。
 程序化调用：`require("dap-ui").repl("a + b")`。
+
+断点编辑：面板的 `断点` section 里 `e` 打开表单（条件 / 命中次数 / 日志点一次填完，值回填自现有断点，
+清空即删除该字段），`x` 删除、`<Space>` 或 `<CR>` 启停。表单有字段历史，输入框挂了 LSP 补全。
+异常断点：`:DapCoreUI exceptions`（`require("dap-ui").exceptions()`）打开同一个表单的多选版本，
+filter 列自 `snapshot().exception_filters`，勾上即 `breakpoint.add_at{filter=…}`。
 
 悬停求值：`:DapCoreUI hover`（或 `require("dap-ui").hover()`）把光标下的词/可视选区
 交给 `evaluate`，结果进浮窗；`hover.on_cursor_hold = true` 可绑到 CursorHold。

@@ -11,6 +11,8 @@
 local Model = require("dap-ui.panel.model")
 local View = require("dap-ui.panel.view")
 local util = require("dap-ui.util")
+local prompt = require("dap-ui.prompt")
+local Tree = require("dap-ui.panel.tree")
 
 local M = {}
 
@@ -142,8 +144,22 @@ local function keymaps(bufnr)
 		redraw()
 	end, "dap-ui: 重绘")
 	map("e", function()
-		M.prompt_repl()
-	end, "dap-ui: 输入表达式（REPL）")
+		if current_section() == "breakpoints" then
+			M.edit_current()
+		else
+			M.prompt_repl()
+		end
+	end, "dap-ui: 编辑断点 / 输入表达式（REPL）")
+	map("x", function()
+		if current_section() == "breakpoints" then
+			M.delete_current()
+		end
+	end, "dap-ui: 删除断点")
+	map("<Space>", function()
+		if current_section() == "breakpoints" then
+			handle_row(view:current_row())
+		end
+	end, "dap-ui: 启用/禁用断点")
 	map("c", function()
 		if current_section() == "console" then
 			model:console_clear()
@@ -210,6 +226,103 @@ end
 --- 面板的 model（给 hover/测试用，避免重复查询）。
 function M.model()
 	return model
+end
+
+--- 编辑当前断点的条件/命中次数/日志（一个表单，回填现值）。
+---@param bp table?
+function M.edit_breakpoint(bp)
+	bp = bp
+		or (function()
+			local row = view and view:current_row()
+			return row and row.kind == "breakpoint" and row.node or nil
+		end)()
+	if not bp then
+		vim.notify("dap-ui: 光标不在断点行上", vim.log.levels.INFO)
+		return
+	end
+	local p = bp.payload or {}
+	local fields = {
+		{ key = "condition", label = "条件 (condition)", default = "" },
+		{ key = "hit_condition", label = "命中次数 (hitCondition)", default = "" },
+		{ key = "log_message", label = "日志点 (logMessage)", default = "" },
+	}
+	prompt._open({
+		title = "编辑断点 " .. tostring(bp.kind) .. " #" .. tostring(bp.id),
+		fields = fields,
+		values = {
+			condition = p.condition or "",
+			hit_condition = p.hit_condition or "",
+			log_message = p.log_message or "",
+		},
+		on_submit = function(values)
+			local patch, unset = {}, {}
+			for _, key in ipairs({ "condition", "hit_condition", "log_message" }) do
+				local v = values[key]
+				if v and v ~= "" then
+					patch[key] = v
+				else
+					unset[#unset + 1] = key
+				end
+			end
+			local ok, res =
+				pcall(ui_core().apply, { type = "breakpoint.patch", id = bp.id, payload = patch, unset = unset })
+			if not ok or (type(res) == "table" and res.error) then
+				vim.notify("dap-ui: 改断点失败 " .. tostring(ok and res.error.message or res), vim.log.levels.WARN)
+			end
+		end,
+	})
+end
+
+function M.edit_current()
+	local row = view and view:current_row()
+	M.edit_breakpoint(row and row.kind == "breakpoint" and row.node or nil)
+end
+
+function M.delete_current()
+	local row = view and view:current_row()
+	if not row or row.kind ~= "breakpoint" then
+		return
+	end
+	ui_core().apply({ type = "breakpoint.remove", id = row.node.id })
+end
+
+--- 异常断点：用同一个表单骨架做多选（filter 来自 snapshot.exception_filters）。
+function M.exceptions()
+	local snap = ui_core().snapshot()
+	local filters = snap.exception_filters or {}
+	if #filters == 0 then
+		vim.notify("dap-ui: 这个 adapter 没有声明异常断点 filter", vim.log.levels.INFO)
+		return
+	end
+	local existing = {}
+	for _, bp in ipairs(snap.breakpoints and snap.breakpoints.list or {}) do
+		if bp.kind == "exception" then
+			local f = bp.payload and bp.payload.filter
+			if f then
+				existing[f] = bp.id
+			end
+		end
+	end
+	local fields, values = Tree.exception_fields(filters, snap.breakpoints and snap.breakpoints.list or {})
+	prompt._open({
+		title = "异常断点",
+		fields = fields,
+		values = values,
+		on_submit = function(values)
+			local want = {}
+			for _, f in ipairs(values.filters or {}) do
+				want[f] = true
+			end
+			for _, f in ipairs(filters) do
+				local id = existing[f.filter]
+				if want[f.filter] and not id then
+					ui_core().apply({ type = "breakpoint.add_at", anchor = { filter = f.filter } })
+				elseif not want[f.filter] and id then
+					ui_core().apply({ type = "breakpoint.remove", id = id })
+				end
+			end
+		end,
+	})
 end
 
 --- 切到输出 section。

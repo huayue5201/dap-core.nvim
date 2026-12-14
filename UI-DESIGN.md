@@ -18,6 +18,7 @@ UI **允许**持有（纯视图状态，丢了不影响调试语义）：
 | 折叠状态 | stack frame 的展开/收起 |
 | 渲染指纹 | 上次渲染用的 snapshot 子集 hash |
 | 光标 / 滚动历史 | 面板里停在哪个 frame |
+| 表单字段历史 | 条件 / 日志点上次输入过什么（`dap-ui.prompt.history`） |
 
 UI **禁止**持有（要读就 `snapshot()`，要写就 `apply()`）：
 
@@ -140,6 +141,23 @@ resize、`wincmd`、`:q`、鼠标选区、搜索全部免费。nvim-dap 的 763 
 - `variables` 支持 `{ start, count, filter }` 分页；面板滚动到末尾再拉下一页，
   别一次把十万个元素拉进 snapshot。
 
+## 5.6 断点编辑表单（`lua/dap-ui/prompt.lua`）
+
+一个 float、一个 buffer：**字段就是 buffer 的行，行内容就是值**，标签用 `virt_text_pos="inline"` 画。
+好处是提交时不需要解析 `"label: value"` 这种格式（那条路一旦值里有冒号就崩）。
+
+交互契约（借用 nvim-dap-extensions 的 popup，但不搬它那套多输入框 + 焦点状态机）：
+
+- 多字段一次填完（条件 / 命中次数 / 日志点），而不是串行弹三次 `vim.ui.input`；
+- 默认值从 store 回填，于是"新建"和"编辑"是同一条路（`breakpoint.patch`）；
+- 输入框挂 `omnifunc = v:lua.vim.lsp.omnifunc`，写条件时能补全；
+- 字段历史属于 UI 状态（白名单允许），提交时 `prompt.push_history` 记一笔；
+- `<C-s>` 提交、`<Esc>` 取消、`<Space>` 切勾选（`multi`/`bool` 字段）。
+
+**清空 ≠ 写入 `nil`**：`store:patch(id, patch, unset)` 的第三个参数才是"删掉这个字段"。
+JSON 里的 `nil` 和"没提这个 key"是同一件事，靠假值（`""` / `false`）表达又会污染 wire payload，
+所以清空必须显式声明，这是 core 侧的接口约定（`breakpoint.patch` 意图的 `unset`）。
+
 ## 6. 事件 → 渲染
 
 `bus` 事件细粒度，渲染只吃 snapshot。controller 统一置脏 + 合并：
@@ -203,7 +221,9 @@ core.setup({ env = {
 7a. ~~hover 求值（光标词/选区 → evaluate → 浮窗）~~（已完成：`lua/dap-ui/hover.lua`）
 7b. ~~行内值（当前帧 Locals 贴到声明行，resume 清空）~~（已完成：`lua/dap-ui/inline.lua`）
 7c. ~~输出 section（session.output 分流 + REPL evaluate）~~（已完成：`panel/model.lua` 的 console、`panel/init.lua` 的 `repl/prompt_repl`）
-7. ~~breakpoints 列表 section（含 condition/hit/log 标记，`<CR>` toggle）~~（已完成；编辑条件待做）
+7. ~~breakpoints 列表 section（含 condition/hit/log 标记，`<CR>` toggle）~~（已完成）
+7d. ~~断点编辑表单（条件 / 命中 / 日志一次填完，历史 + LSP 补全）~~（已完成：`lua/dap-ui/prompt.lua`、`panel/init.lua` 的 `edit_breakpoint`）
+7e. ~~异常断点 picker（复用同一表单的多选形态）~~（已完成：`panel/init.lua` 的 `exceptions`、`Tree.exception_fields`）
 8. 之后才是线程 / 输出 / REPL / hover / inline values / AI 视图
 
 已完成的部分：`lua/dap-ui/{init,render,signs,stopped}.lua`，边界由 `tests/spec_ui_boundary.lua` 守（UI 只许

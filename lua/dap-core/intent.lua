@@ -196,7 +196,7 @@ function M.apply(ctx, intent)
 		end
 		return { breakpoint = bp }
 	elseif intent.type == "breakpoint.patch" then
-		local bp, err = store:patch(intent.id, intent.payload)
+		local bp, err = store:patch(intent.id, intent.payload, intent.unset)
 		if not bp then
 			return nil, err
 		end

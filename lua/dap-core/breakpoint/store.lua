@@ -168,13 +168,19 @@ end
 
 ---@param id string
 ---@param patch table  payload 字段的浅合并
-function Store:patch(id, patch)
+---@param id string
+---@param patch table  payload 字段的浅合并
+---@param unset string[]? 要移除的 payload 字段（清空条件这种，不能靠假值表达）
+function Store:patch(id, patch, unset)
 	local bp = self._by_id[id]
 	if not bp then
 		return nil, Err.new("unknown_breakpoint", "no breakpoint with id " .. tostring(id))
 	end
 	local d = self._registry:descriptor(bp.kind)
-	local next_payload = util.merge(bp.payload, patch)
+	local next_payload = util.merge(bp.payload, patch or {})
+	for _, k in ipairs(unset or {}) do
+		next_payload[k] = nil
+	end
 	local ok, msg = d.validate(next_payload)
 	if not ok then
 		return nil, Err.new("invalid_payload", msg or "invalid payload", { id = id })

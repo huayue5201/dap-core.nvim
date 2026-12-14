@@ -20,6 +20,7 @@ M.signs = signs
 M.stopped = stopped
 M.inline = inline
 M.hover_ = hover
+M.prompt = require("dap-ui.prompt")
 
 local cfg = {
 	core = nil,
@@ -255,6 +256,22 @@ function M.repl(expr)
 	return false
 end
 
+--- 异常断点选择（filter 多选）。
+function M.exceptions()
+	if panel then
+		return panel.exceptions()
+	end
+	return false
+end
+
+--- 编辑给定断点（条件/命中/日志）。
+function M.edit_breakpoint(bp)
+	if panel then
+		return panel.edit_breakpoint(bp)
+	end
+	return false
+end
+
 --- 注册命令，方便手动开关（不在 setup 里自动建，避免和用户命令撞名）。
 function M.commands()
 	vim.api.nvim_create_user_command("DapCoreUI", function(args)
@@ -281,6 +298,10 @@ function M.commands()
 			end
 		elseif sub == "hover" then
 			M.hover()
+		elseif sub == "exceptions" then
+			M.exceptions()
+		elseif sub == "edit" then
+			M.edit_breakpoint()
 		elseif sub == "repl" then
 			if panel then
 				panel.prompt_repl()
@@ -291,7 +312,19 @@ function M.commands()
 	end, {
 		nargs = "?",
 		complete = function()
-			return { "enable", "disable", "toggle", "refresh", "open", "close", "panel", "hover", "repl" }
+			return {
+				"enable",
+				"disable",
+				"toggle",
+				"refresh",
+				"open",
+				"close",
+				"panel",
+				"hover",
+				"repl",
+				"exceptions",
+				"edit",
+			}
 		end,
 		desc = "dap-ui: toggle/refresh/open the debug panel",
 	})

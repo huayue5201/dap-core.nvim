@@ -282,4 +282,23 @@ function M.lines(st)
 	return out
 end
 
+--- 异常断点 picker 的字段/初值（纯函数：filter 列表 + 现有断点 list）。
+---@return table fields, table values
+function M.exception_fields(filters, list)
+	local options = {}
+	local current = {}
+	for _, f in ipairs(filters or {}) do
+		options[#options + 1] = {
+			value = f.filter,
+			label = (f.label or f.filter) .. (f.supports_condition and " (支持条件)" or ""),
+		}
+	end
+	for _, bp in ipairs(list or {}) do
+		if bp.kind == "exception" and bp.payload and bp.payload.filter then
+			current[#current + 1] = bp.payload.filter
+		end
+	end
+	return { { key = "filters", kind = "multi", label = "filters", options = options } }, { filters = current }
+end
+
 return M
