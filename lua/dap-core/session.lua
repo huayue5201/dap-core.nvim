@@ -62,6 +62,8 @@ function M.new(opts)
 		-- 会话代际：重启后旧的 transport/定时器回调一律失效
 		_gen = 0,
 		_close_hooks = {},
+		-- 进度事件（supportsProgressReporting）：只保留当前活跃项，end 即删
+		progress = {},
 		_caps_override = opts.caps,
 	}, Session)
 	self.state = State.new({
@@ -361,10 +363,46 @@ function Session:scopes(frame_id, cb)
 	end)
 end
 
-function Session:variables(reference, cb)
-	return self:request("variables", { variablesReference = reference }, function(err, body)
-		cb(err, body and body.variables)
+--- 变量分页：adapter 支持 paging 时，大集合不要一次全拉。
+--- 兼容旧签名 variables(ref, cb)；新签名 variables(ref, { start, count, filter }, cb)
+function Session:variables(reference, opts, cb)
+	if type(opts) == "function" then
+		cb, opts = opts, nil
+	end
+	opts = opts or {}
+	local args = { variablesReference = reference }
+	if opts.start then
+		args.start = opts.start
+	end
+	if opts.count then
+		args.count = opts.count
+	end
+	if opts.filter and opts.filter ~= "" then
+		args.filter = opts.filter
+	end
+	return self:request("variables", args, function(err, body)
+		if cb then
+			cb(err, body and body.variables, body)
+		end
 	end)
+end
+
+--- 修改变量（需要 supportsSetVariable）。成功后 adapter 可能返回新值。
+function Session:set_variable(args, cb)
+	return self:request("setVariable", {
+		variablesReference = args.variables_reference or args.variablesReference,
+		name = args.name,
+		value = args.value,
+	}, cb)
+end
+
+--- 求值并赋值（需要 supportsSetExpression）。
+function Session:set_expression(args, cb)
+	return self:request("setExpression", {
+		expression = args.expression,
+		value = args.value,
+		frameId = args.frame_id or args.frameId,
+	}, cb)
 end
 
 function Session:evaluate(expression, frame_id, context, cb)
@@ -453,12 +491,36 @@ function Session:_on_event(event, body)
 		end
 		self.bus:emit("session.thread", { reason = body.reason, thread_id = body.threadId })
 	elseif event == "output" then
+		-- category 决定"这条输出该去哪"（stdout/stderr/telemetry/console），
+		-- core 只标注不筛选：UI 想分流就按 category 分桶
 		self.bus:emit("session.output", {
-			category = body.category,
+			category = body.category or "console",
 			output = body.output,
+			group = body.group,
 			source = body.source,
 			line = body.line,
 		})
+	elseif event == "progress" then
+		local p = body.progress or {}
+		local id = p.progressId
+		if id then
+			if p.kind == "end" then
+				self.progress[id] = nil
+			else
+				local entry = self.progress[id] or { progress_id = id }
+				entry.title = p.title or entry.title
+				entry.message = p.message or entry.message
+				entry.percentage = p.percentage or entry.percentage
+				self.progress[id] = entry
+			end
+			self.bus:emit("session.progress", {
+				kind = p.kind,
+				progress_id = id,
+				title = p.title,
+				message = p.message,
+				percentage = p.percentage,
+			})
+		end
 	end
 end
 

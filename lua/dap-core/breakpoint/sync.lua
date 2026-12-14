@@ -122,6 +122,13 @@ function Sync:_buckets(group)
 end
 
 function Sync:_payload(group, scope_key, entries)
+	-- 组级 payload：请求参数不是"每断点一个元素"的 adapter（如 exception filters）
+	if group.payload_fn then
+		return group.payload_fn(entries, {
+			scope_key = scope_key,
+			caps = self.session and self.session.caps or nil,
+		})
+	end
 	local elements = {}
 	for _, e in ipairs(entries) do
 		table.insert(elements, e.kind.encode(e.bp))
@@ -190,7 +197,10 @@ function Sync:_send(group, scope_key, entries, cb)
 		local elements = resp and resp.breakpoints or {}
 		for i, e in ipairs(order) do
 			local el = elements[i]
-			if el then
+			if not el and group.batch then
+				-- 组级反馈没有逐条答案：请求成功即说明这组过滤条件被接受了
+				self.store:set_status(e.bp.id, "verified", nil)
+			elseif el then
 				if el.id then
 					e.bp.adapter_id = el.id
 				end

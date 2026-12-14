@@ -63,7 +63,16 @@
 ---@field persist    string[]      -- 持久化字段白名单
 ---@field from_anchor fun(anchor):table? -- 编辑器位置 → payload（UI 只说"我在哪"）
 ---@field matches      fun(payload, anchor):boolean -- 反向命中，用于 toggle
+
+-- 组级钩子：请求参数不是"每断点一个元素"时用（exception 断点即此例）
+---@field payload      fun(entries, opts):table  -- 覆盖默认的 { breakpoints = {...} }
+---@field batch        boolean  -- 响应不逐条对应；成功即视为整组生效
 ```
+
+**没有组级钩子时，core 里必然出现 `if request == "setExceptionBreakpoints"`。**
+`exception` 类型就是对这条设计的回归测试：`setExceptionBreakpoints{filters}` 与
+`setBreakpoints{source, breakpoints}` 形状完全不同，但它走的是同一条
+store → dirty → sync → 回填 的路径，没有任何分支判断。
 
 有了它，"各种调试器的断点类型"不再是 core 的工作量，而是描述符的工作量。
 
@@ -96,6 +105,14 @@ core 不解释它，描述符自己决定吃不吃；`core.resolve(anchor)` 把�
 ### P6 能力协商集中且只读
 `initialize` 响应一次性解析成 `caps`，所有判断走 `caps:supports(key)`；
 描述符只声明自己需要的 capability key，不写 `if caps.supportsX then` 散落各处。
+
+**能力未知 ≠ 不支持。** `initialize` 之前 `caps` 是 unknown，此时描述符照常被
+`resolve` 列为候选（本地意图优先），真正不支持的组在 sync 阶段被跳过，并在快照里
+以 `pending` 呈现。否则"启动配置里预置的断点"在 UI 上会凭空消失一次。
+
+`exception` 断点没有 `supportsExceptionBreakpointFilters` 这个能力字段（DAP 里不存在），
+它的可用性证据是 `exceptionBreakpointFilters` 列表非空 —— 这类"证据不是布尔值"的
+情况同样放进描述符的 `available(caps)`，而不是 core 的 if。
 
 ### P7 core 不认识"用户"
 core 不知道 keymap、不知道浮窗、不知道 REPL、不知道是否有人看着屏幕。
@@ -156,6 +173,11 @@ core.apply({ type = "session.request", command = "evaluate", arguments = {...} }
 - 不做 adapter 安装器、不读 launch.json 文件（只做变量替换、命名配置、传输解析）
 - 不做"自动跳转到停止处"这类用户策略（core 只发 `session.stopped` 事件）
 - 不做多会话并存的复杂调度（阶段一：单会话；`snapshot().sessions` 已是列表，`start` 第二个报 `already_started`）
+
+### P10 持久化只存意图
+落盘由描述符的 `persist` 白名单决定（`filter` / `line` / `condition` …），
+`verified` / `adapter_id` / `message` 一律不存：它们是 adapter 的答复，重启后必须重新协商。
+未知 kind 的条目在载入时被跳过并报告，而不是让整份文件失效。
 
 ### P9 配置与 adapter 各自独立于会话
 

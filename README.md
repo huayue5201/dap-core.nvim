@@ -71,7 +71,22 @@ registry:register({
 这正是 `source` 与 `column` 的关系：`column` 不是独立协议请求，而是 `setBreakpoints`
 里 sourceBreakpoint 的一个可选字段。核心用分组表达这件事，而不是给 column 开后门。
 
-内置：`source` `column` `function` `data` `instruction`。
+内置：`exception` `source` `column` `function` `data` `instruction`。
+
+`exception` 是"形状不同"的证据：DAP 里它是 `setExceptionBreakpoints{ filters }`，
+不是"位置 + 元素"。所以描述符还有两个组级钩子 —— 有了它们，core 里不需要任何
+`if request == "setExceptionBreakpoints"` 分支：
+
+```lua
+-- 组级请求参数（替代默认的 { breakpoints = { encode(bp), ... } }）
+payload = function(entries, opts)   -- opts = { scope_key, caps }
+	return { filters = { "raised" } }
+end,
+batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部生效
+```
+
+于是 UI 建异常断点与建行断点走同一条路：`apply{ type="breakpoint.toggle_at", anchor={ filter="raised" } }`，
+`snapshot().exception_filters` 给出 adapter 声明的可选过滤条件。
 
 ## 公开契约
 
@@ -88,6 +103,7 @@ registry:register({
 | `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来） |
 | `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
 | `register_breakpoint_kind(desc)` | 扩展点 |
+| `save_breakpoints(path?)` / `load_breakpoints(path?)` | 断点落盘（`setup{ breakpoint_file = path }` 则自动读、变更自动写） |
 
 意图：`breakpoint.add/add_at/toggle_at/remove/patch/set_enabled/toggle/clear/import`、
 `session.start/launch/stop/restart/request`、`config.add/remove/set_input`。
@@ -191,9 +207,13 @@ end)
 | adapter 注册表 + configuration/变量替换 | 可用 |
 | 线日志（环形缓冲 + 落文件） | 可用 |
 | 断点反馈回写（`verified` / 行号修正 / `removed`） | 可用 |
-| 测试 | 116 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`、`tests/integration_restart.lua`、`tests/integration_launch.lua`） |
+| exception 断点（组级 payload `filters`） | 可用 |
+| `setVariable` / `setExpression` / `variables` 分页 | 可用 |
+| output 分类（`category`）/ progress 事件 | 可用 |
+| 断点落盘（描述符 `persist` 白名单） | 可用 |
+| 测试 | 131 单测（`luajit tests/run.lua`）+ debugpy 端到端（`integration_debugpy` / `integration_restart` / `integration_launch` / `integration_exception`） |
 | UI（sign / virtual text / 列表） | 未做，属阶段二 |
-| exception 断点 / setVariable / 断点落盘 | 未做（P1） |
+| source/modules、disassemble/readMemory、多会话并发 | 未做（P2） |
 
 阶段二计划：`dap-ui` 作为兄弟插件，只读 `snapshot()`、只 `apply()`。
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。

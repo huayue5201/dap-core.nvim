@@ -11,6 +11,7 @@ local M = {}
 M.registry = registry_mod
 M.store = store_mod
 M.sync = sync_mod
+M.persist = require("dap-core.breakpoint.persist")
 
 M.types = {
 	source = require("dap-core.breakpoint.types.source"),
@@ -18,11 +19,12 @@ M.types = {
 	["function"] = require("dap-core.breakpoint.types.function"),
 	data = require("dap-core.breakpoint.types.data"),
 	instruction = require("dap-core.breakpoint.types.instruction"),
+	exception = require("dap-core.breakpoint.types.exception"),
 }
 
 --- 按 order 注册内置类型
 function M.register_defaults(registry)
-	for _, name in ipairs({ "source", "column", "function", "data", "instruction" }) do
+	for _, name in ipairs({ "exception", "source", "column", "function", "data", "instruction" }) do
 		registry:register(name, M.types[name])
 	end
 	return registry

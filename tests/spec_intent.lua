@@ -104,7 +104,7 @@ describe("intent api", function()
 			by_name[k.name] = k
 		end
 		assert_true(by_name.source ~= nil)
-		assert_false(by_name["function"].available, "no capabilities negotiated yet")
+		assert_true(by_name["function"].available, "kind offered provisionally before capabilities are known")
 	end)
 
 	it("register_breakpoint_kind extends without touching core", function()

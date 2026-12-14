@@ -48,7 +48,8 @@ describe("breakpoint registry", function()
 		assert_true(reg:enabled_for("function", caps))
 		assert_false(reg:enabled_for("data", caps))
 		assert_true(reg:enabled_for("source", caps), "source needs no capability")
-		assert_false(reg:enabled_for("function", Caps.new(nil)), "unknown capabilities = unsupported")
+		-- 未协商时不当"不支持"处理：本地意图先记下来，sync 阶段再跳过不支持的组
+		assert_true(reg:enabled_for("function", Caps.new(nil)), "unknown capabilities = provisional")
 	end)
 end)
 

@@ -65,6 +65,20 @@ core.apply({ type = "breakpoint.toggle_at", anchor = anchor, kind = "column" }) 
 描述符用 `from_anchor(anchor)` 决定自己吃不吃这个锚点，用 `matches(payload, anchor)` 做反向命中。
 新增断点类型时 UI 一行都不用改 —— 这是 `resolve()` 存在的全部理由。
 
+**非位置型断点也是同一条路。** 异常断点不挂在某一行，它的锚点是
+`{ filter = "raised" }`，过滤器列表来自 `snapshot().exception_filters`
+（`{ filter, label, default, supports_condition }`）：
+
+```lua
+for _, f in ipairs(core.snapshot().exception_filters) do
+	core.apply({ type = "breakpoint.toggle_at", anchor = { filter = f.filter } })
+end
+```
+
+UI 不需要知道"异常断点是 filters 而不是 elements"——那是描述符的组级 `payload` 钩子的事。
+它只多了一个"挑选 filter"的入口（列表/多选），其余与行断点相同：同一个 store、同一个
+`pending → verified` 流程、同一份落盘文件。
+
 **行漂移必须有人对账。** core 存的是行号，用户敲字插入三行它就错了。
 extmark 会跟着文本走，所以由 UI 负责：
 
@@ -117,6 +131,15 @@ resize、`wincmd`、`:q`、鼠标选区、搜索全部免费。nvim-dap 的 763 
 - 单一焦点原则：`session.stopped` 时只做「高亮停住的行（可关）」+「按需打开 stopped 面板」。
   不自动跳窗、不自动 `:e`、不抢焦点。要不要自动开是配置项，默认关。
 
+## 5.5 输出、进度、变量分页
+
+- `session.output` 现在带 `category`（`stdout` / `stderr` / `console` / `telemetry` / …）与 `group`。
+  UI 按 category 分桶（console 面板 vs 快速修复列表），**不要**在 core 里过滤。
+- `snapshot().progress` 是活跃进度项的数组（`{ progress_id, title, message, percentage }`），
+  `end` 即消失。渲染成状态栏/winbar 一行即可，不需要事件流历史。
+- `variables` 支持 `{ start, count, filter }` 分页；面板滚动到末尾再拉下一页，
+  别一次把十万个元素拉进 snapshot。
+
 ## 6. 事件 → 渲染
 
 `bus` 事件细粒度，渲染只吃 snapshot。controller 统一置脏 + 合并：
@@ -163,8 +186,8 @@ core.setup({ env = {
 | --- | --- | --- |
 | 同一时间只有一个活跃会话 | 无法同时调 py + go | `snapshot().sessions` 已是列表（当前 0 或 1 项），`start` 第二个会被 `already_started` 拒绝 |
 | 断点不分会话 | 多会话时无法"只给 A 会话下断点" | `bp.adapter_id` 已由 adapter 反馈回填；`bp.session_id` 仍未使用 |
-| exception 断点不是 kind | 只能走 `session:set_exception_breakpoints` | P1：按描述符补一个 `position="none"` 的 kind |
-| 断点不落盘 | 重启 nvim 后断点消失 | P1：`store:persist()` 白名单已在描述符里，未接文件 |
+| ~~exception 断点不是 kind~~ | ~~只能走 `session:set_exception_breakpoints`~~ | 已落地：`exception` kind + 组级 `payload` / `batch` |
+| ~~断点不落盘~~ | ~~重启 nvim 后断点消失~~ | 已落地：`setup{ breakpoint_file }` / `save_breakpoints` / `load_breakpoints`（只存意图） |
 | ~~无 adapter 注册表~~ | ~~调用方每次都要写完整 `spec`~~ | 已落地：`core.register_adapter` + `core.launch(name)` + `${...}` 变量替换 |
 | 无反汇编/内存视图 | instruction / data 断点只能靠 API 建 | 属 UI 阶段，core 不需要知道 |
 | `startDebugging`（子会话）未实现 | js-debug 的子进程调试不可用 | 反向请求已回失败，adapter 走降级；多会话落地后再接 |

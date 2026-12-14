@@ -45,6 +45,9 @@ local function normalize(name, d)
 	check_fn("from_anchor", d.from_anchor)
 	check_fn("matches", d.matches)
 	check_fn("decode", d.decode)
+	-- 组级形状：有的 DAP 请求不是"每断点一个元素"（如 setExceptionBreakpoints 只要 filters）
+	-- payload(entries, opts) -> 请求参数；opts = { scope_key, caps }
+	check_fn("payload", d.payload)
 	check_fn("validate", d.validate)
 	if d.available ~= nil and type(d.available) ~= "function" then
 		error(Err.new("invalid_descriptor", "descriptor.available must be a function"), 3)
@@ -60,6 +63,9 @@ local function normalize(name, d)
 		scope = scope,
 		request = d.request,
 		capability = d.capability,
+		-- batch = 响应不是逐条对应（成功即视为全部生效）
+		batch = d.batch == true,
+		payload = d.payload,
 		encode = d.encode or function(bp)
 			return bp.payload
 		end,
@@ -137,11 +143,21 @@ end
 function Registry:groups()
 	local out = {}
 	for key, kinds in pairs(self._by_group) do
+		local payload_fn
+		for _, d in ipairs(kinds) do
+			if d.payload then
+				payload_fn = d.payload
+				break
+			end
+		end
 		table.insert(out, {
 			key = key,
 			request = kinds[1].request,
 			scope = kinds[1].scope,
 			kinds = kinds,
+			-- 组级钩子：优先用第一个声明了它的类型
+			payload_fn = payload_fn,
+			batch = kinds[1].batch,
 		})
 	end
 	table.sort(out, function(a, b)
@@ -177,6 +193,11 @@ function Registry:enabled_for(kind, caps)
 	local d = self._kinds[kind]
 	if not d then
 		return false
+	end
+	-- capabilities 未知（initialize 之前）时不预判：本地意图先记下来，
+	-- 真正不支持会在 sync 阶段被跳过（DESIGN.md P4：capability 只影响协商，不影响真值）
+	if caps and type(caps.known) == "function" and caps:known() == false then
+		return true
 	end
 	if d.capability and caps and not caps:supports(d.capability) then
 		return false

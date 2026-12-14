@@ -83,6 +83,35 @@ function M.setup(opts)
 		end)
 	end
 
+	-- 断点落盘：只在"用户意图"变化时写，去抖 300ms（verified 回写也会触发，
+	-- 但那次写出的内容与之前完全相同，所以这只是浪费一次写而不是错）
+	if opts.breakpoint_file then
+		local cancel
+		local function save()
+			if cancel then
+				cancel()
+				cancel = nil
+			end
+			cancel = env_mod.get().set_timeout(function()
+				cancel = nil
+				bps.persist.write(opts.breakpoint_file, bps.store, bps.registry)
+			end, 300)
+		end
+		for _, ev in ipairs({
+			"breakpoint.added",
+			"breakpoint.removed",
+			"breakpoint.cleared",
+			"breakpoint.patched",
+			"breakpoint.updated",
+		}) do
+			bus:on(ev, save)
+		end
+		local count = bps.persist.read(opts.breakpoint_file, bps.store, bps.registry)
+		if count > 0 then
+			log.write("info", "restored %d breakpoint(s) from %s", count, opts.breakpoint_file)
+		end
+	end
+
 	-- 配置阶段：断点必须先于 configurationDone 完成同步（P4 的时序边界）
 	session:on_configure(function(done)
 		bps.sync:flush_now(done)
@@ -169,6 +198,33 @@ function M.snapshot()
 		threads = view.threads,
 		stopped = view.stopped,
 		breakpoints = c.breakpoints.store:snapshot(),
+		-- adapter 声明的异常过滤条件（UI 用来建 exception 断点：anchor = { filter = "raised" }）
+		exception_filters = (function()
+			local raw = c.session.caps:get("exception_filters")
+			if type(raw) ~= "table" then
+				return {}
+			end
+			local out = {}
+			for _, f in ipairs(raw) do
+				if type(f) == "table" and f.filter then
+					table.insert(out, {
+						filter = f.filter,
+						label = f.label or f.filter,
+						default = f.default == true,
+						supports_condition = f.supportsCondition == true,
+					})
+				end
+			end
+			return out
+		end)(),
+		-- 进度（supportsProgressReporting）：UI 直接渲染，AI 可以用来判断"还在干活"
+		progress = (function()
+			local out = {}
+			for _, id in ipairs(require("dap-core.util").keys(c.session.progress or {})) do
+				table.insert(out, c.session.progress[id])
+			end
+			return out
+		end)(),
 		-- 配置与 adapter 也是"可被 UI/AI 读的状态"，不是 core 的内部细节
 		configurations = c.configs:list(),
 		adapters = c.adapters.list(),
@@ -230,7 +286,16 @@ function M.query(name, args, cb)
 	elseif name == "scopes" then
 		return s:scopes(args.frame_id, cb)
 	elseif name == "variables" then
-		return s:variables(args.reference, cb)
+		local reference = type(args) == "number" and args or args.reference
+		local opts
+		if type(args) == "table" and (args.start or args.count or args.filter) then
+			opts = { start = args.start, count = args.count, filter = args.filter }
+		end
+		return s:variables(reference, opts, cb)
+	elseif name == "set_variable" then
+		return s:set_variable(args, cb)
+	elseif name == "set_expression" then
+		return s:set_expression(args, cb)
 	elseif name == "evaluate" then
 		return s:evaluate(args.expression, args.frame_id, args.context, cb)
 	elseif name == "request" then
@@ -278,6 +343,27 @@ function M.launch(target, overrides)
 		return M.apply({ type = "session.launch", config = target, overrides = overrides })
 	end
 	return M.apply({ type = "session.launch", name = target, overrides = overrides })
+end
+
+--- 断点落盘：只存用户意图（描述符 persist 白名单），不存 adapter 反馈。
+--- setup{ breakpoint_file = path } 会在启动时自动读取、变更时自动写回。
+function M.save_breakpoints(path)
+	local c = M._ensure()
+	path = path or c.opts.breakpoint_file
+	if not path then
+		return nil, Err.new("no_path", "no breakpoint_file configured")
+	end
+	return c.breakpoints.persist.write(path, c.breakpoints.store, c.breakpoints.registry)
+end
+
+---@return integer count, table? err
+function M.load_breakpoints(path)
+	local c = M._ensure()
+	path = path or c.opts.breakpoint_file
+	if not path then
+		return 0, Err.new("no_path", "no breakpoint_file configured")
+	end
+	return c.breakpoints.persist.read(path, c.breakpoints.store, c.breakpoints.registry)
 end
 
 --- 已注册的 configuration 列表（给 UI 做 picker；core 不弹窗）

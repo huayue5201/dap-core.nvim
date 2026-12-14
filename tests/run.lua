@@ -101,6 +101,7 @@ for _, spec in ipairs({
 	"spec_session",
 	"spec_intent",
 	"spec_config",
+	"spec_p1",
 }) do
 	print("# " .. spec)
 	dofile(here .. "/" .. spec .. ".lua")

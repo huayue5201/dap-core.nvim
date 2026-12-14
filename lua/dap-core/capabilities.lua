@@ -17,6 +17,7 @@ local ALIAS = {
 	data_breakpoints = "supportsDataBreakpoints",
 	instruction_breakpoints = "supportsInstructionBreakpoints",
 	breakpoint_locations = "supportsBreakpointLocationsRequest",
+	exception_filters = "exceptionBreakpointFilters",
 	exception_options = "supportsExceptionOptions",
 	exception_filter_options = "supportsExceptionFilterOptions",
 	terminate_request = "supportsTerminateRequest",
