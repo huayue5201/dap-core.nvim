@@ -248,7 +248,7 @@ end)
 | `dap-ai`：提示模板（`ai.prompt("explain_stop")`）、上下文分页（`frame_offset` / `var_offset`） | 可用 |
 | `dap-mcp`：把工具表暴露成 MCP server 的示例（纯函数 `handle`） | 可用（`examples/mcp`） |
 | 内置 adapter 描述符：debugpy / delve / lldb-dap / codelldb / netcoredbg / jdtls | 可用（只描述启动命令，不装东西） |
-| 实测能调试的语言 | **Python（debugpy 1.8）**、**Go（delve 1.27）** 有端到端集成测试；Rust/C/JS/C#/Java 的描述符还没被真实 adapter 验过 |
+| 实测能调试的语言 | **Python（debugpy 1.8）**、**Go（delve 1.27）**、**Rust（lldb-dap，Xcode CLT 自带那份）** 有端到端集成测试；C/C++ 同一个 lldb-dap 描述符可直接用（未单独测），JS/C#/Java 未验证 |
 | 传输方式 | `stdio`（debugpy/lldb-dap/codelldb…）、`tcp`（attach 到已有端口）、`spawn_tcp`（adapter 自己是 server：起进程 → 等它报"在听了" → 连上去，delve 用它） |
 | `doc/dap-core.txt`（`:help dap-core`）、`plugin/` 加载器、CI | 可用 |
 | `dap-core.schema`：adapter 字段契约（校验/默认值/表单字段） | 可用 |

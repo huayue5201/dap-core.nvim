@@ -242,6 +242,27 @@ function M.install_builtin()
 	-- 错误消息里会带 command 名字，用户自己去装。
 	M.register({
 		type = "lldb",
+		-- lldb-dap 常常不在 PATH 上（macOS 的 Xcode CLT 自带一份，homebrew llvm 另一份），
+		-- 所以 transport 用函数形式按顺序探测；都不在就退回 "lldb-dap" 让用户自己配。
+		transport = function()
+			local candidates = {
+				"lldb-dap",
+				"/Library/Developer/CommandLineTools/usr/bin/lldb-dap",
+				"/opt/homebrew/opt/llvm/bin/lldb-dap",
+				"/usr/local/opt/llvm/bin/lldb-dap",
+				"/usr/lib/llvm/bin/lldb-dap",
+			}
+			local found = "lldb-dap"
+			if vim and vim.fn and vim.fn.executable then
+				for _, p in ipairs(candidates) do
+					if vim.fn.executable(p) == 1 then
+						found = p
+						break
+					end
+				end
+			end
+			return { kind = "stdio", command = found, args = {} }
+		end,
 		command = "lldb-dap",
 		default_request = "launch",
 		aliases = { "lldb-dap" },
