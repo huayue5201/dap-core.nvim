@@ -473,12 +473,14 @@ end
 
 --- 反汇编（supportsDisassembleRequest）
 function Session:disassemble(args, cb)
+	-- DAP 要求 memoryReference + instructionCount 必填；这里兼容多种参数命名
+	-- （视图层用 count/offset，调用方也可能直接给 instruction_count）
 	return self:request("disassemble", {
 		memoryReference = args.memory_reference or args.memoryReference,
 		offset = args.offset,
-		instructionOffset = args.instruction_offset or args.instructionOffset,
-		instructionCount = args.instruction_count or args.instructionCount,
-		resolveSymbols = args.resolve_symbols,
+		instructionOffset = args.instruction_offset or args.instructionOffset or args.offset,
+		instructionCount = args.instruction_count or args.instructionCount or args.count,
+		resolveSymbols = args.resolve_symbols or args.resolveSymbols,
 	}, cb)
 end
 

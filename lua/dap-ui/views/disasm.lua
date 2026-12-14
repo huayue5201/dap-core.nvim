@@ -69,8 +69,9 @@ function M.refresh(o)
 		state.address = reference
 		core.query("disassemble", {
 			memory_reference = reference,
-			offset = o.offset or 0,
-			count = o.count or opts.count,
+			instruction_offset = o.offset or 0,
+			instruction_count = o.count or opts.count,
+			resolve_symbols = true,
 			session_id = o.session_id,
 		}, function(err, resp)
 			state.loading = false

@@ -142,6 +142,10 @@ function M.append(name, text, opts)
 		return false
 	end
 	local src = tostring(text or "")
+	if src:sub(-1) == "\n" then
+		-- 行式流（RTT/日志）每条自带换行：去掉尾部换行，别制造多余空行
+		src = src:sub(1, -2)
+	end
 	for _, line in ipairs(vim.split(src, "\n", { plain = true })) do
 		st.pending[#st.pending + 1] = line
 	end
