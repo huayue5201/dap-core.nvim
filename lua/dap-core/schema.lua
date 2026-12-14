@@ -242,6 +242,8 @@ function M.fields(attrs, config)
 					markdown = prop.markdownDescription,
 					kind = kind,
 					value = value,
+					-- default 单独留一份：UI 用 value（已回填），AI 需要知道"没填时会是什么"
+					default = prop.default,
 					options = prop.enum,
 					order = prop.order or 1000,
 					required = required[key] == true,

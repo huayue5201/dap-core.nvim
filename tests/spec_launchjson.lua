@@ -117,17 +117,20 @@ describe("dap-ext.launchjson.load / register", function()
 		assert_eq("both", compounds[1].name)
 		assert_eq("pytest", compounds[1].configurations[1])
 
-		local launched = {}
+		-- 启动现在走 core 的 session.launch_compound 意图（逐条 launch 在 core 里）
 		local core = {
-			launch = function(name)
-				table.insert(launched, name)
-				return true
+			apply = function(intent)
+				if intent.name ~= "both" then
+					return nil, { code = "unknown_compound" }
+				end
+				return { compound = "both", sessions = { "s1", "s2" }, failed = {} }
 			end,
 		}
-		assert_eq(2, launchjson.launch_compound(core, data, "both"))
-		assert_eq(2, #launched)
-		assert_eq("pytest", launched[1])
-		assert_eq("attach", launched[2])
-		assert_eq(0, launchjson.launch_compound(core, data, "nope"))
+		local res = launchjson.launch_compound(core, data, "both")
+		assert_eq("both", res.compound)
+		assert_eq(2, #res.sessions)
+		local none, err = launchjson.launch_compound(core, data, "nope")
+		assert_eq(nil, none)
+		assert_eq("unknown_compound", err.code)
 	end)
 end)

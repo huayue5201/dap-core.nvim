@@ -283,6 +283,15 @@ function M.edit_config(config, opts)
 	return require("dap-ui.launch").edit(config, opts)
 end
 
+--- 选 compound → 启动（:DapCoreUI compound [名字]）。
+function M.run_compound(name)
+	return require("dap-ui.launch").run_compound(name)
+end
+
+function M.pick_compound(opts)
+	return require("dap-ui.launch").pick_compound(opts)
+end
+
 --- 选配置 → 启动 / 选配置 → 编辑。
 function M.pick_config(opts)
 	return require("dap-ui.launch").pick_and_run(opts)
@@ -325,6 +334,13 @@ function M.commands()
 			else
 				M.pick_config()
 			end
+		elseif sub == "compound" then
+			local name = args.fargs[2]
+			if name then
+				M.run_compound(name)
+			else
+				M.pick_compound()
+			end
 		elseif sub == "config" then
 			require("dap-ui.launch").pick_and_edit({ run = false })
 		elseif sub == "repl" then
@@ -351,6 +367,7 @@ function M.commands()
 				"edit",
 				"launch",
 				"config",
+				"compound",
 			}
 		end,
 		desc = "dap-ui: toggle/refresh/open the debug panel",

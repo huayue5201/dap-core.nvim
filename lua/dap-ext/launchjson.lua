@@ -138,21 +138,14 @@ function M.compounds(data)
 	return out
 end
 
---- 启动一个 compound：逐个 launch（core 已支持多会话）。
----@return integer started
-function M.launch_compound(core, data, name)
-	for _, compound in ipairs(M.compounds(data)) do
-		if compound.name == name then
-			local started = 0
-			for _, config_name in ipairs(compound.configurations) do
-				if core.launch(config_name) then
-					started = started + 1
-				end
-			end
-			return started
-		end
+--- 启动一个 compound（走 core 的 session.launch_compound：逐条 launch，失败不打断）。
+--- 返回 { sessions = {...}, failed = {...} }；没有这个 compound 时返回 nil, err。
+function M.launch_compound(core, _data, name)
+	local res, err = core.apply({ type = "session.launch_compound", name = name })
+	if not res then
+		return nil, err
 	end
-	return 0
+	return res
 end
 
 return M

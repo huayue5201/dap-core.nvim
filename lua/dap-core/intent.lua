@@ -31,6 +31,9 @@ local REQUIRED = {
 	["config.remove"] = { "name" },
 	["config.set_input"] = { "name" },
 	["config.add_input"] = { "input" },
+	["config.add_compound"] = { "compound" },
+	["config.schema"] = { "adapter_type" },
+	["session.launch_compound"] = { "name" },
 }
 
 -- 参数契约也公开：UI/AI 的工具描述从这一份派生，不另立真相源
@@ -334,6 +337,76 @@ function M.apply(ctx, intent)
 		end
 		ctx.bus:emit("config.input_defined", { name = def.id })
 		return { input = def }
+	elseif intent.type == "config.add_compound" then
+		local compound, err = ctx.configs:add_compound(intent.compound)
+		if not compound then
+			return nil, err
+		end
+		ctx.bus:emit("config.compound_added", {
+			name = compound.name,
+			configurations = compound.configurations,
+		})
+		return { compound = compound }
+	elseif intent.type == "config.schema" then
+		-- 字段契约（adapter 的 configurationAttributes）作为数据暴露：
+		-- AI 先问"这个 adapter 的 launch 支持哪些字段"，再自己填配置。
+		local Schema = require("dap-core.schema")
+		local attrs = Schema.get(intent.adapter_type, intent.request)
+		if not attrs then
+			return nil,
+				Err.new("unknown_schema", "adapter publishes no configurationAttributes", {
+					type = intent.adapter_type,
+					known = Schema.registered(),
+				})
+		end
+		return {
+			adapter_type = intent.adapter_type,
+			request = intent.request or "launch",
+			fields = Schema.fields(attrs, intent.config),
+		}
+	elseif intent.type == "session.launch_compound" then
+		-- compound = 同时启动若干配置（前端 + 后端那种）。逐个 launch，
+		-- 失败不打断其余的：报告里带 failed，成功的那些正常跑。
+		local compound
+		for _, item in ipairs(ctx.configs:compound_list()) do
+			if item.name == intent.name then
+				compound = item
+				break
+			end
+		end
+		if not compound then
+			return nil,
+				Err.new("unknown_compound", "no compound named " .. tostring(intent.name), {
+					name = intent.name,
+					known = (function()
+						local names = {}
+						for _, item in ipairs(ctx.configs:compound_list()) do
+							table.insert(names, item.name)
+						end
+						return names
+					end)(),
+				})
+		end
+		local sessions, failed = {}, {}
+		for _, config_name in ipairs(compound.configurations) do
+			local res, err = M.apply(ctx, { type = "session.launch", name = config_name })
+			if res then
+				-- 打上组标记：snapshot/UI 能把这些会话看成一个 compound
+				local child = ctx.sessions and ctx.sessions[res.session_id]
+				if child then
+					child.compound = compound.name
+				end
+				table.insert(sessions, res.session_id)
+			else
+				table.insert(failed, { name = config_name, err = err })
+			end
+		end
+		ctx.bus:emit("session.compound_launched", {
+			name = compound.name,
+			sessions = sessions,
+			failed = failed,
+		})
+		return { compound = compound.name, sessions = sessions, failed = failed }
 	elseif intent.type == "config.set_input" then
 		-- ${input:name} 的答案：UI 弹完输入框、AI 问完用户，都从这里回填
 		ctx.configs:set_input(intent.name, intent.value)

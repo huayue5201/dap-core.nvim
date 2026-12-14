@@ -240,6 +240,59 @@ function M.pick_and_run(opts)
 	end, opts)
 end
 
+--- 启动 compound（同时启动多条配置）。失败的报告里带 name/err，不打断其余的。
+---@param name string
+function M.run_compound(name)
+	local core = require("dap-core")
+	local res, err = core.apply({ type = "session.launch_compound", name = name })
+	if not res then
+		util.schedule(function()
+			vim.notify("dap-ui: " .. tostring(err and err.message or "compound failed"), vim.log.levels.ERROR)
+		end)
+		return nil, err
+	end
+	if #(res.failed or {}) > 0 then
+		local names = {}
+		for _, item in ipairs(res.failed) do
+			table.insert(names, item.name)
+		end
+		util.schedule(function()
+			vim.notify(
+				"dap-ui: compound " .. name .. " 部分启动失败: " .. table.concat(names, ", "),
+				vim.log.levels.WARN
+			)
+		end)
+	end
+	return res
+end
+
+--- 选 compound → 启动（没有 compound 时提示）。
+function M.pick_compound(opts)
+	opts = opts or {}
+	local list = require("dap-core").compounds() or {}
+	if #list == 0 then
+		util.schedule(function()
+			vim.notify(
+				"dap-ui: 没有 compound（launch.json 的 compounds 会在加载时登记）",
+				vim.log.levels.WARN
+			)
+		end)
+		return
+	end
+	local names, by_name = {}, {}
+	for _, compound in ipairs(list) do
+		table.insert(names, compound.name)
+		by_name[compound.name] = compound
+	end
+	util.schedule(function()
+		vim.ui.select(names, { prompt = opts.prompt or "启动 compound", kind = "dap-compound" }, function(choice)
+			if choice and by_name[choice] then
+				M.run_compound(choice)
+			end
+		end)
+	end)
+end
+
 --- 选配置 → 编辑（可选：保存后立即启动）。
 function M.pick_and_edit(opts)
 	opts = opts or {}

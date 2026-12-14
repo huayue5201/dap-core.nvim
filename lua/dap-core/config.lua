@@ -157,7 +157,7 @@ Store.__index = Store
 ---@param opts { configurations:table[]?, inputs:table? }
 function M.store(opts)
 	opts = opts or {}
-	local self = setmetatable({ _list = {}, inputs = {}, defs = {} }, Store)
+	local self = setmetatable({ _list = {}, inputs = {}, defs = {}, compounds = {} }, Store)
 	-- inputs 里既可能是"定义"（{type=..., default=...} / launch.json 的条目），
 	-- 也可能是"已填的值"。定义进 defs（供 UI 追问），值进 inputs（供 ${input:}）。
 	for name, input in pairs(opts.inputs or {}) do
@@ -275,6 +275,45 @@ function Store:input_list()
 	return out
 end
 
+--- 登记 compound（launch.json 的"同时启动多个配置"）。
+---@param def { name:string, configurations:string[], stop_all:boolean?, stopAll:boolean? }
+function Store:add_compound(def)
+	if type(def) ~= "table" or type(def.name) ~= "string" or def.name == "" then
+		return nil, Err.new("invalid_compound", "compound needs a name")
+	end
+	local names = {}
+	for _, name in ipairs(def.configurations or {}) do
+		if type(name) == "string" and name ~= "" then
+			table.insert(names, name)
+		end
+	end
+	if #names == 0 then
+		return nil,
+			Err.new("invalid_compound", "compound " .. def.name .. " needs at least one configuration", {
+				name = def.name,
+			})
+	end
+	local copy = {
+		name = def.name,
+		configurations = names,
+		stop_all = def.stop_all == true or def.stopAll == true,
+	}
+	self.compounds[copy.name] = copy
+	return copy
+end
+
+---@return { name:string, configurations:string[], stop_all:boolean }[]
+function Store:compound_list()
+	local out = {}
+	for _, compound in pairs(self.compounds) do
+		table.insert(out, util.copy(compound))
+	end
+	table.sort(out, function(a, b)
+		return a.name < b.name
+	end)
+	return out
+end
+
 function Store:names()
 	local out = {}
 	for i, c in ipairs(self._list) do
@@ -285,6 +324,7 @@ end
 
 function Store:clear()
 	self._list = {}
+	self.compounds = {}
 end
 
 --- 覆盖合并（浅合并，后写赢）。返回新表，不改原配置。

@@ -217,6 +217,7 @@ local function session_view(s)
 	return {
 		id = s.id,
 		parent_id = s.parent_id,
+		compound = s.compound,
 		adapter = s.adapter and {
 			type = s.adapter.type,
 			name = s.adapter.name,
@@ -297,6 +298,7 @@ function M.snapshot()
 		-- 配置与 adapter 也是"可被 UI/AI 读的状态"，不是 core 的内部细节
 		configurations = c.configs:list(),
 		inputs = c.configs:input_list(),
+		compounds = c.configs:compound_list(),
 		adapters = c.adapters.list(),
 		kinds = (function()
 			local out = {}
@@ -439,7 +441,12 @@ function M.sessions()
 	local c = M._ensure()
 	local out = {}
 	for id, s in pairs(c.sessions) do
-		table.insert(out, { id = id, phase = s:phase(), name = s.adapter and s.adapter.name })
+		table.insert(out, {
+			id = id,
+			phase = s:phase(),
+			name = s.adapter and s.adapter.name,
+			compound = s.compound,
+		})
 	end
 	table.sort(out, function(a, b)
 		return a.id < b.id
@@ -519,6 +526,11 @@ end
 
 --- adapter 发布的字段契约（configurationAttributes），没有就返回 nil。
 --- UI 表单 / AI 工具从这里取字段，不手写第二份定义。
+--- 所有 compound（"同时启动多个配置"）。没有就返回空表。
+function M.compounds()
+	return M._ensure().configs:compound_list()
+end
+
 --- 所有 ${input:...} 定义（带当前值与 missing 标记）。
 function M.inputs()
 	local c = M._ensure()

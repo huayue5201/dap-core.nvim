@@ -227,6 +227,8 @@ end)
 | `dap-ext`：launch.json（jsonc）读取 + compounds | 可用 |
 | `dap-core.schema`：adapter 字段契约（校验/默认值/表单字段） | 可用 |
 | launch 表单 + 缺值 `${input:}` 追问 | 可用 |
+| compounds：启动（多会话成组）+ UI 入口 | 可用 |
+| `config.schema`：字段契约作为数据暴露给 AI | 可用 |
 | adapter 字段契约（`configurationAttributes`）校验 + 表单字段 | 可用 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
 | `gotoTargets` 的实际跳转动作 | 属 UI，core 只给数据 |
@@ -288,7 +290,8 @@ implementation specific"）。事实标准是 VS Code 的 `launch.json` + 变量
 -- 1) 读 .vscode/launch.json（jsonc：注释、尾逗号），注册进 core
 require("dap-ext.launchjson").load(require("dap-core"), ".vscode/launch.json")
 -- → { added = 3, inputs = 1, compounds = {...}, failed = {...} }
-require("dap-ext.launchjson").launch_compound(core, data, "both")  -- compounds 逐条启动
+local res = require("dap-ext.launchjson").launch_compound(core, data, "both")
+-- → { compound="both", sessions={"…"}, failed={} }；数据参数只为兼容，实际走 core 意图
 
 -- 2) adapter 自带字段契约（package.json 的 contributes.debuggers）
 local Schema = require("dap-core.schema")
@@ -330,6 +333,19 @@ core.inputs()  -- [{ id="target", description="脚本路径", missing=true }, ..
 `launch.json` 的 `inputs` 条目经 `config.add_input` 登记（有 `default` 的顺带填值），
 所以"定义了但没填"在 `snapshot().inputs` 里一眼可见。
 
+### compounds（同时启动多条配置）
+
+```lua
+require("dap-ui").pick_compound()        -- :DapCoreUI compound
+require("dap-ui").run_compound("both")   -- :DapCoreUI compound both
+```
+
+`launch.json` 的 `compounds` 在加载时经 `config.add_compound` 登记；启动走
+`session.launch_compound`：逐条 `session.launch`，**失败不打断其余的**——
+返回 `{ sessions = {id...}, failed = {{name, err}} }`，UI 把失败的成员名提示出来。
+成功启动的会话带上 `compound` 标记（`snapshot().sessions[i].compound`），
+所以"这两个会话是同一个 compound"这件事在数据层可见，不需要 UI 自己记。
+
 ### dap-ai
 
 ```lua
@@ -343,6 +359,24 @@ ai.call("breakpoint_add_at", { anchor = { path = "t.py", line = 3 } })
 ```
 
 `:DapAsk context|sync|tools|json|call <tool> <json>` 是自检入口：看模型会拿到什么、能调什么。
+
+**让模型自己填配置启动**（两步，都是普通意图）：
+
+```lua
+ai.call("config_schema", { adapter_type = "debugpy" })
+-- → { adapter_type="debugpy", request="launch", fields = {
+--      { key="program", kind="text", required=true, hint="…" },
+--      { key="args", kind="list" }, … } }
+
+ai.call("session_launch", { config = {
+  name = "one-off", type = "debugpy", request = "launch",
+  program = "tests/t.py", args = { "-k", "add" },
+} })
+```
+
+`session.launch` 本来就接受整张配置表，所以**不需要先 `config.add`**（一次性配置不会留在注册表里）；
+字段错了在这一步就被 schema 挡下（`invalid_config` + `detail.problems`），模型能据此改参数重试。
+字段契约只有一份来源（adapter 的 `configurationAttributes`），UI 表单、AI 工具、启动前校验全从它派生。
 
 三条约束：
 

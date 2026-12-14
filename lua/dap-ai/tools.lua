@@ -66,10 +66,17 @@ local META = {
 		params = { spec = { type = "table", desc = "启动描述" } },
 	},
 	["session.launch"] = {
-		desc = "按配置名/下标启动（configurations 列表里的那个），overrides 覆盖字段（如 program、args）。",
+		desc = "启动调试：config 可以是配置名/下标，也可以直接给整张配置表（这样不用先 config.add，一步启动）。整张表会按 adapter 的字段契约校验，字段不全报 invalid_config（先调 config_schema 查字段）。",
 		params = {
-			config = { type = "string", desc = "配置名" },
+			config = {
+				type = "string|table",
+				desc = "配置名，或整张配置 {name, type, request, ...adapter 字段}",
+			},
 			overrides = { type = "table", desc = "覆盖字段" },
+		},
+		example = {
+			type = "session.launch",
+			config = { name = "one-off", type = "debugpy", request = "launch", program = "tests/t.py" },
 		},
 	},
 	["session.stop"] = {
@@ -107,6 +114,22 @@ local META = {
 		params = {
 			input = { type = "table", desc = "input 定义，至少含 id" },
 		},
+	},
+	["config.schema"] = {
+		desc = "查某个 adapter 的配置字段契约（来自它的 configurationAttributes）：返回 fields[{key,kind,required,default,enum}]。先查再填 session.launch 的 config。",
+		params = {
+			adapter_type = { type = "string", desc = "adapter 名（debugpy/delve/…）" },
+			request = { type = "string", desc = "launch（默认）或 attach" },
+		},
+		example = { type = "config.schema", adapter_type = "debugpy" },
+	},
+	["config.add_compound"] = {
+		desc = '登记一个 compound（同时启动多条配置）：{name="both", configurations={"前端","后端"}, stop_all=false}。',
+		params = { compound = { type = "table", desc = "compound 定义" } },
+	},
+	["session.launch_compound"] = {
+		desc = "按名字启动 compound：逐条 launch，返回 {sessions=[id...], failed=[{name,err}]}。",
+		params = { name = { type = "string", desc = "compound 名" } },
 	},
 	["config.set_input"] = {
 		desc = "给 ${input:NAME} 赋值。",
