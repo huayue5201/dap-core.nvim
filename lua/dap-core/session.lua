@@ -683,6 +683,11 @@ function Session:_on_event(event, body)
 			self.state:to("terminating", { reason = "terminated" })
 			self.state:to("terminated")
 		end
+		-- 调试目标已经结束：有些 adapter（如 lldb-dap）发完 terminated 就一直挂着等
+		-- disconnect，不主动收尾的话会话会卡在 terminated 状态，snapshot 里越积越多。
+		if not body.restart then
+			self:_shutdown("terminated")
+		end
 	elseif event == "breakpoint" then
 		-- adapter 报的可能是远端路径；store 只认本地路径，所以在这里翻译一次
 		if type(body.breakpoint) == "table" and type(body.breakpoint.source) == "table" then
