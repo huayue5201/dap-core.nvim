@@ -218,9 +218,12 @@ end)
 | output 分类（`category`）/ progress 事件 | 可用 |
 | 断点落盘（描述符 `persist` 白名单） | 可用 |
 | 多会话并发（每会话断点状态 `bp.sessions`，聚合看 `bp.status`） | 可用 |
-| 测试 | 157 单测（`luajit tests/run.lua`）+ debugpy 端到端（`integration_debugpy` / `integration_restart` / `integration_launch` / `integration_exception` / `integration_multi` / `integration_child` / `integration_ui`） |
+| 测试 | 227 单测（`luajit tests/run.lua`）+ 13 个 debugpy 端到端脚本（`tests/integration_*.lua`） |
 | `dap-ui`：断点 sign + 停住行高亮 + 状态栏（第一刀） | 可用 |
-| `dap-ui`：面板（threads / stack / variables / watch / repl）、hover、inline values | 未做 |
+| `dap-ui`：面板（线程 / 栈 / 变量 / 断点 / 输出）、hover、inline values | 可用 |
+| `dap-ui`：断点编辑表单（条件 / 命中 / 日志点）、异常断点 picker | 可用 |
+| 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
+| `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
 | `gotoTargets` 的实际跳转动作 | 属 UI，core 只给数据 |
 
@@ -271,5 +274,28 @@ filter 列自 `snapshot().exception_filters`，勾上即 `breakpoint.add_at{filt
 自己映射的话：`vim.keymap.set("n", "K", function() require("dap-ui").hover() end)`。
 
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。
+### dap-ai
+
+```lua
+local ai = require("dap-ai").setup({ frames = 3, vars = 10, max_lines = 200 })
+
+ai.sync_context()            -- 只读、同步：会话 + 断点（跑着/没会话时也能用）
+ai.context({}, function(text) end)  -- 停住时补上栈 + 一层变量 + 输出尾
+ai.tools()                   -- 工具列表（与 intent.TYPES 一一对应，有测试守着）
+ai.describe()                -- 给模型的一段能力说明
+ai.call("breakpoint_add_at", { anchor = { path = "t.py", line = 3 } })
+```
+
+`:DapAsk context|sync|tools|json|call <tool> <json>` 是自检入口：看模型会拿到什么、能调什么。
+
+三条约束：
+
+1. **读**只走 `snapshot()` / `query()`，投影成有上限的文本（栈 3 帧、变量 10 个、总行数 200），
+   变量树不整棵塞出去；
+2. **写**只走 `apply(intent)`，工具名就是意图名（`.` 可写 `_`），参数契约从 `intent.REQUIRED`
+   派生，结构化错误原样返回给模型；
+3. **不接模型**。这一层没有 HTTP、没有 API key、不缓存对话——接哪个 provider 是调用方的事，
+   换模型不需要改 core。
+
 阶段三：AI 拿到的是同一份 `snapshot()`，它能做的操作正好是 `apply()` 的意图集合——
 没有"让 AI 直接改状态"这种后门。

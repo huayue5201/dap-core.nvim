@@ -113,6 +113,8 @@ for _, spec in ipairs({
 	"spec_example_kind",
 	"spec_ui_boundary",
 	"spec_multi",
+	"spec_ai_context",
+	"spec_ai_tools",
 }) do
 	print("# " .. spec)
 	dofile(here .. "/" .. spec .. ".lua")

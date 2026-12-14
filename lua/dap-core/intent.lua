@@ -32,6 +32,9 @@ local REQUIRED = {
 	["config.set_input"] = { "name" },
 }
 
+-- 参数契约也公开：UI/AI 的工具描述从这一份派生，不另立真相源
+M.REQUIRED = REQUIRED
+
 M.TYPES = (function()
 	local out = {}
 	for k in pairs(REQUIRED) do
