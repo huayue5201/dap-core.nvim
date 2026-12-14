@@ -201,6 +201,11 @@ local function subscribe()
 			panel.on_event("watch.*", payload)
 		end
 	end)
+	on("session.launching", function(payload)
+		if panel then
+			panel.on_event("session.launching", payload)
+		end
+	end)
 	on("session.running", function(payload)
 		if panel then
 			panel.on_event("session.started", payload)
@@ -219,6 +224,21 @@ local function subscribe()
 		end
 		if panel then
 			panel.on_event("session.stopped", payload)
+		end
+	end)
+	-- 启动失败 / 协议错误：必须让用户看到，否则像"按了没反应"
+	on("session.error", function(payload)
+		local err = payload and payload.err
+		local msg = type(err) == "table" and (err.message or err.code) or tostring(err or "unknown error")
+		local stage = payload and payload.stage or "debug"
+		util.schedule(function()
+			vim.notify(
+				"dap-ui: 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg),
+				vim.log.levels.ERROR
+			)
+		end)
+		if panel then
+			panel.on_event("session.error", payload)
 		end
 	end)
 	for _, ev in ipairs({

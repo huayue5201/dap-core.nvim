@@ -162,8 +162,17 @@ function Proto:_dispatch(msg)
 		self._pending[msg.request_seq] = nil
 		if cb then
 			if msg.success == false then
+				-- 有的 adapter（例如 lldb-dap）不填 response.message，而是把原因放在
+				-- body.error.format（VS Code 的 ErroredResponse）里；不回退就会只剩
+				-- 一句没用的 "request failed: launch"。
+				local reason = msg.message
+				if reason == nil and type(msg.body) == "table" and type(msg.body.error) == "table" then
+					reason = msg.body.error.format ~= nil and tostring(msg.body.error.format)
+						or (msg.body.error.id ~= nil and tostring(msg.body.error.id))
+						or nil
+				end
 				cb(
-					Err.new("request_failed", msg.message or ("request failed: " .. tostring(msg.command)), {
+					Err.new("request_failed", reason or ("request failed: " .. tostring(msg.command)), {
 						command = msg.command,
 						body = msg.body,
 					}),

@@ -42,32 +42,100 @@ end
 
 --- Cargo 项目里"目录名"常常和 crate 名不一致（package.name），`target/debug/<目录名>`
 --- 这种猜法经常落空。program 不存在时读 Cargo.toml 的 package.name 再试一次。
-local function resolve_cargo_program(config)
-	local program = config.program
-	if type(program) ~= "string" or is_file(program) then
-		return nil
-	end
-	local root = config.cwd
-	if type(root) ~= "string" then
-		root = program:match("^(.*)/target/")
-	end
-	if type(root) ~= "string" or root == "" then
-		return nil
-	end
-	local f = io.open(root .. "/Cargo.toml", "r")
+local function read_file(path)
+	local f = io.open(path, "r")
 	if not f then
 		return nil
 	end
 	local text = f:read("*a") or ""
 	f:close()
-	local name = text:match('%[package%][^%[]-name%s*=%s*"([^"]+)"')
-	if not name then
+	return text
+end
+
+--- 从 Cargo.toml 文本里取可执行目标名：优先 [[bin]] 的 name，再看 [package] 的 name / default-run。
+local function cargo_targets(text)
+	local out = {}
+	local seen = {}
+	local function add(name)
+		if name and name ~= "" and not seen[name] then
+			seen[name] = true
+			out[#out + 1] = name
+		end
+	end
+	local default_run = text:match('default%-run%s*=%s*"([^"]+)"')
+	add(default_run)
+	local pkg = text:match('%[package%][^%[]-name%s*=%s*"([^"]+)"')
+	if pkg then
+		add(pkg)
+	end
+	for bin in text:gmatch('%[%[bin%]%][^%[]-name%s*=%s*"([^"]+)"') do
+		add(bin)
+	end
+	return out
+end
+
+--- 给定 Cargo.toml 所在目录，找该 workspace 的 target/debug 下存在的候选可执行文件。
+local function find_built_binary(cargo_dir, targets)
+	-- 先看同级 target/debug（普通项目/workspace 根）
+	for _, name in ipairs(targets) do
+		local candidate = cargo_dir .. "/target/debug/" .. name
+		if is_file(candidate) then
+			return candidate
+		end
+	end
+	return nil
+end
+
+local function dirname(path)
+	return path and path:match("^(.*)/[^/]+$")
+end
+
+local function resolve_cargo_program(config)
+	local program = config.program
+	if type(program) == "string" and is_file(program) then
 		return nil
 	end
-	local candidate = root .. "/target/debug/" .. name
-	if is_file(candidate) then
-		config.program = candidate
-		return config
+	local root = config.cwd
+	if type(root) ~= "string" then
+		root = type(program) == "string" and program:match("^(.*)/target/") or nil
+	end
+	if type(root) ~= "string" or root == "" then
+		return nil
+	end
+	-- 1) 从当前文件往上找最近的、带 [package] 的 Cargo.toml（workspace 里的成员 crate）
+	local file = config.file or config.program or nil
+	pcall(function()
+		local env = require("dap-core.env").get()
+		if env and env.current_file then
+			file = env.current_file()
+		end
+	end)
+	if type(file) == "string" and file ~= "" then
+		local dir = dirname(file)
+		while dir and dir ~= "" do
+			local text = read_file(dir .. "/Cargo.toml")
+			if text and text:match("%[package%]") then
+				local found = find_built_binary(root, cargo_targets(text))
+				if found then
+					config.program = found
+					return config
+				end
+			end
+			local parent = dirname(dir)
+			if parent == dir or parent == "" then
+				break
+			end
+			dir = parent
+		end
+	end
+	-- 2) 回退：项目根 Cargo.toml（单包项目，或根包）
+	local root_text = read_file(root .. "/Cargo.toml")
+	if root_text then
+		local found = find_built_binary(root, cargo_targets(root_text))
+		if found then
+			config.program = found
+			return config
+		end
 	end
 	return nil
 end

@@ -1555,8 +1555,18 @@ function M.on_event(event, payload)
 	elseif event == "session.continued" or event == "session.exited" then
 		state.model:reset({ keep_thread = true })
 		M.render()
+	elseif event == "session.launching" then
+		-- 按 <leader>dr 立刻给反馈：面板先打开，等 attach/initialize 的那几秒不是"没反应"
+		if cfg.auto_open and not M.is_open() then
+			M.open()
+		end
+		M.render()
 	elseif event == "session.started" then
 		state.model:reset()
+		-- 启动后立刻把面板打开（即使还没停到断点），否则进程秒退时用户什么也看不到
+		if cfg.auto_open and not M.is_open() then
+			M.open()
+		end
 		M.render()
 	elseif event == "session.terminated" or event == "session.closed" then
 		state.model:reset()

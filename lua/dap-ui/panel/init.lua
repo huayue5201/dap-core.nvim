@@ -1001,7 +1001,12 @@ function M.on_event(event, payload)
 		end)
 		return
 	end
-	if event == "session.stopped" then
+	if event == "session.launching" then
+		if cfg.auto_open and not M.is_open() then
+			M.open()
+		end
+		redraw()
+	elseif event == "session.stopped" then
 		model:on_stopped(payload)
 		model:sync_threads(ui_core().snapshot())
 		if cfg.auto_open and not M.is_open() then
