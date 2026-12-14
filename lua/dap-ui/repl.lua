@@ -68,16 +68,20 @@ end
 
 local function eval_expr(expr, frame_id)
 	core().query("evaluate", { expression = expr, frame_id = frame_id, context = "repl" }, function(err, body)
+		-- 回调来自 socket（fast event context），buffer 操作必须回主循环
+		local lines
 		if err then
-			append({ "✕ " .. tostring(err.message or err) })
-			return
+			lines = { "✕ " .. tostring(err.message or err) }
+		else
+			local text = body and body.result
+			if text == nil or text == "" then
+				text = "<unavailable>"
+			end
+			lines = split_lines(text)
 		end
-		local text = body and body.result
-		if text == nil or text == "" then
-			text = "<unavailable>"
-		end
-		local lines = split_lines(text)
-		append(lines)
+		require("dap-ui.util").schedule(function()
+			append(lines)
+		end)
 	end)
 end
 

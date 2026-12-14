@@ -64,4 +64,12 @@ describe("dap-ui.inline", function()
 		assert_eq(1, #places)
 		assert_eq(" a = 1", places[1].text)
 	end)
+
+	it("两个变量落在同一行只生成一条 extmark", function()
+		local lines = { "let x = 8;", "  let sum = a + b;" }
+		local places = inline.placements(lines, { v("a", "2"), v("b", "3") }, { fallback = 2 })
+		assert_eq(1, #places)
+		assert_eq(2, places[1].lnum)
+		assert_eq(" a = 2  b = 3", places[1].text)
+	end)
 end)

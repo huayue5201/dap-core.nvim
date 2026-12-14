@@ -74,6 +74,7 @@ function M.placements(lines, vars, opts)
 	local max = opts.max or 20
 	local by_line = {}
 	local order = {}
+	local seen_line = {}
 	local seen = {}
 	local count = 0
 
@@ -94,14 +95,17 @@ function M.placements(lines, vars, opts)
 			if lnum then
 				by_line[lnum] = by_line[lnum] or {}
 				table.insert(by_line[lnum], text)
-				if not order[lnum] then
+				-- 注意：order 是纯数组，不能再用 order[lnum] 当"是否已登记"的标记
+				-- （table.sort 之后数字键就没了，会重复插入同一行 → 同一行贴两遍）
+				if not seen_line[lnum] then
+					seen_line[lnum] = true
 					table.insert(order, lnum)
 				end
-				table.sort(order)
 			end
 		end
 	end
 
+	table.sort(order)
 	local out = {}
 	for _, lnum in ipairs(order) do
 		out[#out + 1] = { lnum = lnum, text = " " .. table.concat(by_line[lnum], "  ") }
