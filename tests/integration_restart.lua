@@ -70,14 +70,16 @@ end, 100)
 local snap = core.snapshot()
 local bp = snap.breakpoints.kinds.source[1]
 print("---")
-print(string.format(
-	"reached=%s stops=%d restarted=%s bp_status=%s sessions=%d",
-	tostring(reached),
-	stops,
-	tostring(restarted),
-	tostring(bp and bp.status),
-	#snap.sessions
-))
+print(
+	string.format(
+		"reached=%s stops=%d restarted=%s bp_status=%s sessions=%d",
+		tostring(reached),
+		stops,
+		tostring(restarted),
+		tostring(bp and bp.status),
+		#snap.sessions
+	)
+)
 
 vim.fn.delete(script)
 

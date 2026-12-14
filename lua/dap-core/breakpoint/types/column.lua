@@ -39,10 +39,7 @@ return {
 	end,
 
 	matches = function(p, a)
-		return type(p.source) == "table"
-			and p.source.path == a.path
-			and p.line == a.line
-			and p.column == a.column
+		return type(p.source) == "table" and p.source.path == a.path and p.line == a.line and p.column == a.column
 	end,
 
 	encode = function(bp)

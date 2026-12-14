@@ -9,16 +9,18 @@ local function render(v)
 		return tostring(v)
 	end
 	local parts = {}
-	for _, k in ipairs((function()
-		local ks = {}
-		for kk in pairs(v) do
-			table.insert(ks, kk)
-		end
-		table.sort(ks, function(a, b)
-			return tostring(a) < tostring(b)
-		end)
-		return ks
-	end)()) do
+	for _, k in
+		ipairs((function()
+			local ks = {}
+			for kk in pairs(v) do
+				table.insert(ks, kk)
+			end
+			table.sort(ks, function(a, b)
+				return tostring(a) < tostring(b)
+			end)
+			return ks
+		end)())
+	do
 		table.insert(parts, tostring(k) .. "=" .. render(v[k]))
 	end
 	return "{" .. table.concat(parts, ", ") .. "}"

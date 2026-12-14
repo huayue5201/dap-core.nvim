@@ -87,7 +87,18 @@ end, 100)
 
 local snap = core.snapshot()
 print("---")
-print("reached=" .. tostring(reached) .. " stops=" .. stops .. " bp_status=" .. tostring(snap.breakpoints.kinds.source[1].status) .. " sessions=" .. #snap.sessions .. " session_id=" .. tostring(snap.active_session))
+print(
+	"reached="
+		.. tostring(reached)
+		.. " stops="
+		.. stops
+		.. " bp_status="
+		.. tostring(snap.breakpoints.kinds.source[1].status)
+		.. " sessions="
+		.. #snap.sessions
+		.. " session_id="
+		.. tostring(snap.active_session)
+)
 
 vim.fn.delete(script)
 

@@ -41,6 +41,18 @@ function M.uid(prefix)
 	return string.format("%s-%d-%d", prefix or "bp", os.time(), counter)
 end
 
+--- 是否是“纯数组”（空表算数组：传给 adapter 的 breakpoints 必须编码成 []）
+function M.is_array(t)
+	local n = 0
+	for k in pairs(t) do
+		if type(k) ~= "number" then
+			return false
+		end
+		n = n + 1
+	end
+	return n == #t
+end
+
 function M.keys(t)
 	local out = {}
 	for k in pairs(t) do

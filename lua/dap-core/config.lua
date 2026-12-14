@@ -1,0 +1,251 @@
+-- dap-core/config.lua
+-- 配置层：变量替换 + configurations 存储。
+--
+-- 只做 launch.json 的**语义**那一半（变量、覆盖、名字），不做文件格式那一半：
+-- 读 jsonc、注释、schema 提示属于 UI/发行版。core 拿到的是纯 Lua 表。
+--
+-- 变量缺失一律报错并带上名字（`unresolved_input` 带 detail.input），
+-- 而不是静默替换成空串 —— UI 可以据此弹输入框，AI 可以据此提问。
+
+local Err = require("dap-core.error")
+local util = require("dap-core.util")
+
+local M = {}
+
+local MAX_DEPTH = 8
+
+-- ── 单个变量 ────────────────────────────────────────────────────────────────
+
+local function basename(p)
+	return p and p:match("([^/\\]+)$") or nil
+end
+
+local function dirname(p)
+	return p and p:match("^(.*)[/\\][^/\\]*$") or nil
+end
+
+local function extname(p)
+	return p and p:match("(%.[^./\\]+)$") or nil
+end
+
+local function relativize(path, root)
+	if not path or not root then
+		return nil
+	end
+	local prefix = root:gsub("[/\\]+$", "") .. "/"
+	if path:sub(1, #prefix) == prefix then
+		return path:sub(#prefix + 1)
+	end
+	return path
+end
+
+--- 解析 `${name}` 与 `${name:arg}`。返回 (value, err)。
+local function lookup(ctx, name)
+	local key, arg = name, nil
+	local colon = name:find(":", 1, true)
+	if colon then
+		key = name:sub(1, colon - 1)
+		arg = name:sub(colon + 1)
+	end
+
+	if key == "workspaceFolder" then
+		return ctx.workspace_folder
+	elseif key == "workspaceFolderBasename" then
+		return basename(ctx.workspace_folder)
+	elseif key == "file" then
+		return ctx.file
+	elseif key == "relativeFile" then
+		return relativize(ctx.file, ctx.workspace_folder)
+	elseif key == "fileBasename" then
+		return basename(ctx.file)
+	elseif key == "fileBasenameNoExtension" then
+		local b = basename(ctx.file)
+		return b and b:gsub("%.[^.]*$", "") or nil
+	elseif key == "fileDirname" then
+		return dirname(ctx.file)
+	elseif key == "fileExtname" then
+		return extname(ctx.file)
+	elseif key == "env" then
+		return arg and os.getenv(arg) or nil
+	elseif key == "input" then
+		local inputs = ctx.inputs or {}
+		local v = inputs[arg]
+		if type(v) == "function" then
+			-- 允许惰性求值（UI 的输入框、AI 的追问都走这里）
+			local ok, res = pcall(v, arg)
+			v = ok and res or nil
+		end
+		if v == nil then
+			return nil,
+				Err.new("unresolved_input", "no value for ${input:" .. tostring(arg) .. "}", {
+					input = arg,
+				})
+		end
+		return v
+	elseif key == "command" then
+		return nil,
+			Err.new("unsupported_variable", "${command:...} requires a command provider", {
+				variable = name,
+			})
+	end
+	return nil, Err.new("unknown_variable", "unknown variable ${" .. name .. "}", { variable = name })
+end
+
+local function substitute_string(s, ctx)
+	local failure
+	local out = s:gsub("%${([^}]+)}", function(name)
+		if failure then
+			return ""
+		end
+		local v, err = lookup(ctx, name)
+		if v == nil then
+			failure = err or Err.new("unresolved_variable", "cannot resolve ${" .. name .. "}", { variable = name })
+			return ""
+		end
+		return tostring(v)
+	end)
+	if failure then
+		return nil, failure
+	end
+	return out
+end
+
+--- 递归替换表里的字符串（数组/字典都保留结构）。返回 (value, err)。
+function M.substitute(value, ctx, depth)
+	ctx = ctx or {}
+	depth = depth or 0
+	if depth > MAX_DEPTH then
+		return nil, Err.new("config_too_deep", "configuration nests deeper than " .. MAX_DEPTH)
+	end
+	local t = type(value)
+	if t == "string" then
+		return substitute_string(value, ctx)
+	elseif t ~= "table" then
+		return value
+	end
+	if util.is_array(value) then
+		local out = {}
+		for i, v in ipairs(value) do
+			local rv, err = M.substitute(v, ctx, depth + 1)
+			if err then
+				return nil, err
+			end
+			out[i] = rv
+		end
+		return out
+	end
+	local out = {}
+	for k, v in pairs(value) do
+		local rv, err = M.substitute(v, ctx, depth + 1)
+		if err then
+			return nil, err
+		end
+		out[k] = rv
+	end
+	return out
+end
+
+-- ── configurations 存储 ─────────────────────────────────────────────────────
+
+local Store = {}
+Store.__index = Store
+
+---@param opts { configurations:table[]?, inputs:table? }
+function M.store(opts)
+	opts = opts or {}
+	local self = setmetatable({ _list = {}, inputs = opts.inputs or {} }, Store)
+	for _, c in ipairs(opts.configurations or {}) do
+		self:add(c)
+	end
+	return self
+end
+
+---@param config table 至少要有 name / type（request 缺省 launch）
+function Store:add(config)
+	if type(config) ~= "table" then
+		return nil, Err.new("invalid_configuration", "configuration must be a table")
+	end
+	if type(config.name) ~= "string" or config.name == "" then
+		return nil, Err.new("invalid_configuration", "configuration.name is required")
+	end
+	if type(config.type) ~= "string" or config.type == "" then
+		return nil, Err.new("invalid_configuration", "configuration.type is required", { name = config.name })
+	end
+	for i, c in ipairs(self._list) do
+		if c.name == config.name then
+			-- 同名覆盖：文件里的"后一个赢"，与 launch.json 一致
+			self._list[i] = util.copy(config)
+			return self._list[i]
+		end
+	end
+	local copy = util.copy(config)
+	table.insert(self._list, copy)
+	return copy
+end
+
+---@param target string|integer 名字或下标（1-based）
+function Store:get(target)
+	if type(target) == "number" then
+		return self._list[target]
+	end
+	for _, c in ipairs(self._list) do
+		if c.name == target then
+			return c
+		end
+	end
+	return nil
+end
+
+function Store:remove(target)
+	local c = self:get(target)
+	if not c then
+		return false
+	end
+	for i, item in ipairs(self._list) do
+		if item == c then
+			table.remove(self._list, i)
+			return true
+		end
+	end
+	return false
+end
+
+function Store:list()
+	local out = {}
+	for i, c in ipairs(self._list) do
+		out[i] = { name = c.name, type = c.type, request = c.request or "launch" }
+	end
+	return out
+end
+
+function Store:names()
+	local out = {}
+	for i, c in ipairs(self._list) do
+		out[i] = c.name
+	end
+	return out
+end
+
+function Store:clear()
+	self._list = {}
+end
+
+--- 覆盖合并（浅合并，后写赢）。返回新表，不改原配置。
+function Store:merge(config, overrides)
+	local out = util.copy(config)
+	for k, v in pairs(overrides or {}) do
+		out[k] = v
+	end
+	return out
+end
+
+function Store:context(opts)
+	opts = opts or {}
+	return {
+		workspace_folder = opts.workspace_folder,
+		file = opts.file,
+		inputs = self.inputs,
+	}
+end
+
+return M

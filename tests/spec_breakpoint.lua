@@ -142,3 +142,54 @@ describe("breakpoint store", function()
 		assert_eq("0x10", snap.kinds.instruction[1].payload.instruction_reference)
 	end)
 end)
+
+describe("adapter feedback (store.reconcile)", function()
+	local function mk()
+		return require("dap-core.breakpoint").new()
+	end
+
+	it("marks a breakpoint verified by adapter id", function()
+		local bps = mk()
+		local bp = bps.store:add("source", { source = { path = "/a.py" }, line = 3 })
+		bp.adapter_id = "7"
+		local updated = bps.store:reconcile({ id = "7", verified = true, line = 3 })
+		assert_eq(bp.id, updated.id)
+		assert_true(bp.verified)
+		assert_eq("verified", bp.status)
+	end)
+
+	it("falls back to path+line when the id is not known yet", function()
+		local bps = mk()
+		local bp = bps.store:add("source", { source = { path = "/a.py" }, line = 3 })
+		bps.store:reconcile({ id = "9", verified = false, line = 3, message = "no code", source = { path = "/a.py" } })
+		assert_eq("9", bp.adapter_id)
+		assert_false(bp.verified)
+		assert_eq("rejected", bp.status)
+		assert_eq("no code", bp.message)
+	end)
+
+	it("adopts the adapter's corrected line", function()
+		local bps = mk()
+		local bp = bps.store:add("source", { source = { path = "/a.py" }, line = 3 })
+		bp.adapter_id = "1"
+		bps.store:reconcile({ id = "1", verified = true, line = 5, source = { path = "/a.py" } })
+		assert_eq(5, bp.payload.line)
+	end)
+
+	it("keeps user intent on 'removed' but drops verified", function()
+		local bps = mk()
+		local bp = bps.store:add("source", { source = { path = "/a.py" }, line = 3 })
+		bp.adapter_id = "1"
+		bp.status = "verified"
+		bps.store:reconcile({ id = "1", verified = false }, { reason = "removed" })
+		assert_eq("pending", bp.status)
+		assert_false(bp.verified)
+		assert_true(bp.enabled)
+	end)
+
+	it("ignores feedback it cannot attribute", function()
+		local bps = mk()
+		bps.store:add("source", { source = { path = "/a.py" }, line = 3 })
+		assert_eq(nil, bps.store:reconcile({ id = "42", verified = true }, { reason = "new" }))
+	end)
+end)

@@ -89,9 +89,11 @@ function Sync:_buckets(group)
 	for _, d in ipairs(group.kinds) do
 		-- capability 不满足的类型不下发（状态由 flush 标记为 unsupported）
 		if self.registry:enabled_for(d.name, caps) then
-			for _, bp in ipairs(self.store:list(d.name, function(b)
-				return b.enabled
-			end)) do
+			for _, bp in
+				ipairs(self.store:list(d.name, function(b)
+					return b.enabled
+				end))
+			do
 				local key = self:_scope_key(group.scope, bp)
 				if key then
 					local b = buckets[key]

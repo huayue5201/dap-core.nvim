@@ -1,0 +1,182 @@
+-- dap-core/adapters.lua
+-- adapter 注册表：把"怎么启动 adapter"与"用户配置"分开。
+--
+-- 一个 adapter 定义只有三件事：
+--   * type:            DAP adapterID（也是 configuration.type）
+--   * transport:       怎么连（表，或 fun(config, ctx) -> 表）
+--   * default_request: launch | attach
+-- 其余字段（command/args）只是 transport 的简写。
+--
+-- 显式不做：安装器、版本检测、"从 vscode 目录里找 adapter"。
+-- 那些属于发行版策略；core 只认一条"能从 stdio/tcp 说 DAP"的命令。
+
+local Err = require("dap-core.error")
+local util = require("dap-core.util")
+local Config = require("dap-core.config")
+
+local M = {}
+
+--- 不透传给 adapter 的键（属于 client 自己的语义）
+local CLIENT_KEYS = {
+	"name",
+	"type",
+	"request",
+	"transport",
+	"initialize",
+}
+
+local defs = {}
+
+local function validate(def)
+	if type(def) ~= "table" or type(def.type) ~= "string" or def.type == "" then
+		return nil, Err.new("invalid_adapter", "adapter.type is required")
+	end
+	if def.transport == nil and def.command == nil then
+		return nil, Err.new("invalid_adapter", "adapter needs transport or command", { type = def.type })
+	end
+	return true
+end
+
+---@param def { type:string, command:string?, args:string[]?, transport:table|fun(config,ctx):table?, default_request:string?, aliases:string[]? }
+function M.register(def)
+	local ok, err = validate(def)
+	if not ok then
+		return nil, err
+	end
+	local copy = util.copy(def)
+	defs[copy.type] = copy
+	for _, alias in ipairs(copy.aliases or {}) do
+		defs[alias] = copy
+	end
+	return copy
+end
+
+function M.get(type_name)
+	if type(type_name) ~= "string" then
+		return nil
+	end
+	return defs[type_name]
+end
+
+function M.list()
+	local seen = {}
+	local out = {}
+	for _, def in pairs(defs) do
+		if not seen[def.type] then
+			seen[def.type] = true
+			table.insert(out, def.type)
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+--- 裁剪出真正的 DAP arguments：去掉 client 自己的键与 `__` 开头的内部键。
+function M.strip(config)
+	local out = {}
+	for k, v in pairs(config or {}) do
+		out[k] = v
+	end
+	for _, k in ipairs(CLIENT_KEYS) do
+		out[k] = nil
+	end
+	for k in pairs(out) do
+		if type(k) == "string" and k:sub(1, 2) == "__" then
+			out[k] = nil
+		end
+	end
+	return out
+end
+
+--- 把一个 configuration 解析成 Session:start 能吃的 spec。
+---@param type_name string
+---@param config table?  configuration（可含 ${...}）
+---@param ctx table?     变量替换上下文（workspace_folder / file / inputs）
+---@return table|nil spec, table|nil err
+function M.resolve(type_name, config, ctx)
+	local def = M.get(type_name)
+	if not def then
+		return nil,
+			Err.new("unknown_adapter", "unknown adapter: " .. tostring(type_name), {
+				type = type_name,
+				known = M.list(),
+			})
+	end
+	config = util.copy(config or {})
+
+	local transport = config.transport or def.transport
+	if transport == nil then
+		transport = {
+			kind = "stdio",
+			command = def.command,
+			args = util.copy(def.args or {}),
+		}
+	end
+	if type(transport) == "function" then
+		local ok, res = pcall(transport, config, ctx)
+		if not ok then
+			return nil, Err.new("adapter_transport_failed", tostring(res), { type = def.type })
+		end
+		transport = res
+	end
+	if type(transport) ~= "table" or transport.kind == nil then
+		return nil, Err.new("adapter_transport_missing", "adapter has no usable transport", {
+			type = def.type,
+		})
+	end
+
+	local arguments, err = Config.substitute(M.strip(config), ctx)
+	if err then
+		return nil, err
+	end
+	local transport_resolved
+	transport_resolved, err = Config.substitute(transport, ctx)
+	if err then
+		return nil, err
+	end
+
+	local spec = {
+		type = def.type,
+		name = config.name or def.type,
+		request = config.request or def.default_request or "launch",
+		arguments = arguments,
+		transport = transport_resolved,
+	}
+	if config.initialize then
+		local init, ierr = Config.substitute(config.initialize, ctx)
+		if ierr then
+			return nil, ierr
+		end
+		spec.initialize = init
+	end
+	return spec
+end
+
+--- 仅供测试/热重载：清掉全部注册，再装内置。
+function M.reset()
+	defs = {}
+	M.install_builtin()
+	return M
+end
+
+function M.install_builtin()
+	M.register({
+		type = "debugpy",
+		command = "python3",
+		args = { "-m", "debugpy.adapter" },
+		default_request = "launch",
+		aliases = { "python" },
+	})
+	M.register({
+		type = "delve",
+		command = "dlv",
+		args = { "dap" },
+		default_request = "launch",
+		aliases = { "go", "dlv" },
+	})
+	return M
+end
+
+M.install_builtin()
+
+return M

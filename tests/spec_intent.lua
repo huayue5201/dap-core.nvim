@@ -89,7 +89,8 @@ describe("intent api", function()
 
 	it("session.start without an active session is rejected cleanly", function()
 		local c = fresh()
-		local _, err = c.apply({ type = "session.start", spec = { type = "x", transport = { kind = "tcp", port = 1 } } })
+		local _, err =
+			c.apply({ type = "session.start", spec = { type = "x", transport = { kind = "tcp", port = 1 } } })
 		-- 没有 libuv 的测试宿主里，transport 会返回 not_active/spawn 失败，但不能抛异常
 		assert_true(err == nil or type(err) == "table")
 	end)

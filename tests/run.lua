@@ -51,15 +51,7 @@ end
 
 function assert_eq(expected, actual, msg)
 	if expected ~= actual then
-		error(
-			string.format(
-				"%sexpected %s, got %s",
-				msg and (msg .. ": ") or "",
-				render(expected),
-				render(actual)
-			),
-			2
-		)
+		error(string.format("%sexpected %s, got %s", msg and (msg .. ": ") or "", render(expected), render(actual)), 2)
 	end
 end
 
@@ -108,6 +100,7 @@ for _, spec in ipairs({
 	"spec_anchor",
 	"spec_session",
 	"spec_intent",
+	"spec_config",
 }) do
 	print("# " .. spec)
 	dofile(here .. "/" .. spec .. ".lua")

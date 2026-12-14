@@ -12,17 +12,22 @@ local env_mod = require("dap-core.env")
 local intent_mod = require("dap-core.intent")
 local breakpoint_mod = require("dap-core.breakpoint")
 local Session = require("dap-core.session")
+local Config = require("dap-core.config")
+local Adapters = require("dap-core.adapters")
+local log = require("dap-core.log")
 
 local M = {}
 
 local ctx = nil
 
----@param opts { env:table?, caps:table?, request_timeout:integer? }
+---@param opts { env:table?, caps:table?, request_timeout:integer?, log:table?, configurations:table[]?, inputs:table?, workspace_folder:string?, file:string? }
 ---@return table ctx
 function M.setup(opts)
 	opts = opts or {}
 	env_mod.configure(opts.env)
+	log.configure(opts.log)
 	local bus = Bus.new()
+	local configs = Config.store({ configurations = opts.configurations, inputs = opts.inputs })
 	local bps = breakpoint_mod.new({ bus = bus, env = env_mod.get() })
 	local session = Session.new({
 		bus = bus,
@@ -36,8 +41,30 @@ function M.setup(opts)
 		bus = bus,
 		breakpoints = bps,
 		session = session,
+		configs = configs,
+		adapters = Adapters,
 		opts = opts,
 	}
+
+	-- 变量替换上下文是懒求值的：${file} 跟着当前 buffer 走，不能缓存。
+	ctx.config_context = function()
+		local env = env_mod.get()
+		local ws = opts.workspace_folder
+		if ws == nil and env.cwd then
+			ws = env.cwd()
+		end
+		local file = opts.file
+		if file == nil and env.current_file then
+			file = env.current_file()
+		end
+		return { workspace_folder = ws, file = file, inputs = configs.inputs }
+	end
+
+	-- adapter 的断点反馈写回唯一真值（UI 只读 snapshot，不自己维护 verified）。
+	-- 注意：breakpoint.updated 不是意图变化，sync 的 dirty 订阅已排除它。
+	bus:on("session.breakpoint", function(p)
+		bps.store:reconcile(p.breakpoint, { reason = p.reason })
+	end)
 
 	-- 断点变更 → 标脏。只订阅"意图变化"事件，不订阅 breakpoint.status，
 	-- 否则 sync 写回状态会形成回环。
@@ -106,13 +133,11 @@ end
 local function session_view(s)
 	return {
 		id = s.id,
-		adapter = s.adapter
-				and {
-					type = s.adapter.type,
-					name = s.adapter.name,
-					request = s.adapter.request,
-				}
-			or nil,
+		adapter = s.adapter and {
+			type = s.adapter.type,
+			name = s.adapter.name,
+			request = s.adapter.request,
+		} or nil,
 		phase = s:phase(),
 		capabilities = s.caps:raw(),
 		capabilities_known = s.caps:known(),
@@ -144,6 +169,9 @@ function M.snapshot()
 		threads = view.threads,
 		stopped = view.stopped,
 		breakpoints = c.breakpoints.store:snapshot(),
+		-- 配置与 adapter 也是"可被 UI/AI 读的状态"，不是 core 的内部细节
+		configurations = c.configs:list(),
+		adapters = c.adapters.list(),
 		kinds = (function()
 			local out = {}
 			for _, d in ipairs(c.breakpoints.registry:kinds()) do
@@ -189,7 +217,13 @@ end
 --- name ∈ threads | stack_trace | scopes | variables | evaluate | request
 function M.query(name, args, cb)
 	local s = M._ensure().session
-	if name == "threads" then
+	if name == "configurations" then
+		local out = M._ensure().configs:list()
+		if cb then
+			cb(nil, out)
+		end
+		return out
+	elseif name == "threads" then
 		return s:threads(cb)
 	elseif name == "stack_trace" then
 		return s:stack_trace(args.thread_id, cb)
@@ -228,6 +262,48 @@ end
 function M.restart(opts)
 	opts = opts or {}
 	return M.apply({ type = "session.restart", arguments = opts.arguments, mode = opts.mode })
+end
+
+--- 变量替换上下文：${workspaceFolder} / ${file} / ${input:...}
+--- 显式传入优先，其次问 env（纯 Lua 宿主没有这两个概念时就报 unresolved_variable）。
+function M._config_context()
+	return M._ensure().config_context()
+end
+
+--- 启动一个 configuration。target 可以是名字、下标、或直接给一张表。
+---@param target string|integer|table
+---@param overrides table? 覆盖字段（等价于 nvim-dap picker 里改参数）
+function M.launch(target, overrides)
+	if type(target) == "table" then
+		return M.apply({ type = "session.launch", config = target, overrides = overrides })
+	end
+	return M.apply({ type = "session.launch", name = target, overrides = overrides })
+end
+
+--- 已注册的 configuration 列表（给 UI 做 picker；core 不弹窗）
+function M.configurations()
+	return M._ensure().configs:list()
+end
+
+--- 注册 adapter（transport 解析见 adapters.lua）
+function M.register_adapter(def)
+	return M._ensure().adapters.register(def)
+end
+
+function M.adapters()
+	return M._ensure().adapters.list()
+end
+
+--- 线日志：配置 + 读取（UI 可以用它渲染 :DapShowLog）
+function M.log(opts)
+	if opts then
+		log.configure(opts)
+	end
+	return {
+		tail = log.tail,
+		clear = log.clear,
+		enabled = log.enabled,
+	}
 end
 
 return M

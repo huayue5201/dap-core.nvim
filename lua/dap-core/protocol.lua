@@ -3,6 +3,7 @@
 -- 只做三件事：分帧、编解码、seq → 回调的多路复用。不含任何语义。
 
 local Err = require("dap-core.error")
+local log = require("dap-core.log")
 
 local M = {}
 
@@ -64,6 +65,7 @@ function Proto:send(msg)
 	if not ok then
 		return false, Err.new("encode_failed", "failed to encode message", { command = msg.command })
 	end
+	log.wire("→", body)
 	local frame = string.format("Content-Length: %d\r\n\r\n%s", #body, body)
 	return self.write(frame)
 end
@@ -143,6 +145,7 @@ function Proto:receive(chunk)
 		local body = self._buf:sub(body_start, body_start + len - 1)
 		self._buf = self._buf:sub(body_start + len)
 
+		log.wire("←", body)
 		local ok, msg = pcall(self.decode, body)
 		if not ok or type(msg) ~= "table" then
 			-- 单帧解析失败不应拖死整个会话：上报并继续

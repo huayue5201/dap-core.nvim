@@ -27,6 +27,9 @@
    │  store(真值) · registry(类型)    │
    │  sync(一致性) · state(状态机)    │
    │  capabilities · bus(事件)        │
+   │  adapters(传输从哪来)            │
+   │  config(变量替换 + 命名配置)     │
+   │  log(线日志)                     │
    │  protocol · transport · session  │
    └────────────────┬────────────────┘
                     │  DAP
@@ -127,7 +130,10 @@ core.apply(intent)      -> ok, err   -- 所有写操作的唯一入口
 core.snapshot()         -> table     -- 所有读操作的唯一入口（纯数据，可序列化）
 core.resolve(anchor)    -> table     -- 位置 → 已有断点 + 可建类型（同步、只读）
 core.on(event, fn)      -> handle    -- 订阅，返回可取消的 handle
-core.register_breakpoint_kind(name, descriptor)  -- 唯一扩展公开点
+core.launch(target, overrides) -> ok, err        -- 配置名/下标/表 → 会话
+core.configurations()   -> table    -- picker 的数据源（core 不弹窗）
+core.register_adapter(def)  -> def, err          -- 新增一种 adapter 的传输方式
+core.register_breakpoint_kind(name, descriptor)  -- 断点类型的唯一扩展公开点
 ```
 
 intent 是纯数据，可被任意来源构造（键位、脚本、AI）：
@@ -147,9 +153,24 @@ core.apply({ type = "session.request", command = "evaluate", arguments = {...} }
 
 - 不做 sign / virtual text / 浮窗 / repl / 断点列表视图（属于 UI 层）
 - 不做 keymap 与 command（只提供 intent 名，映射由 UI 层决定）
-- 不做 adapter 安装器、不做 launch.json 的完整语义（只做变量替换与最小校验）
+- 不做 adapter 安装器、不读 launch.json 文件（只做变量替换、命名配置、传输解析）
 - 不做"自动跳转到停止处"这类用户策略（core 只发 `session.stopped` 事件）
 - 不做多会话并存的复杂调度（阶段一：单会话；`snapshot().sessions` 已是列表，`start` 第二个报 `already_started`）
+
+### P9 配置与 adapter 各自独立于会话
+
+三条不变量：
+
+- **adapter 定义只说"怎么连"**（`transport`），不关心断点、状态机、UI。
+  `command`/`args` 只是 `transport` 的简写；`transport` 可以是函数，按配置动态解析。
+- **configuration 是数据**，不是代码路径：`${...}` 变量在**解析时**替换，
+  缺失就报错（`unresolved_input` / `unknown_variable`），由 UI 补值（`config.set_input`）
+  或 AI 追问。绝不静默变成空串 —— 静默失败会把"用户没填"变成"程序参数为空"。
+- **日志是旁路**：`log.wire` 在协议层记录原始 JSON 文本，环形缓冲 + 可选落文件。
+  它不参与任何状态推进，关闭时零成本。
+
+adapter 的断点反馈（`verified` / 行号修正 / `removed`）经 `store:reconcile` 写回真值：
+adapter 是唯一知道"这条断点能不能生效"的人，但**用户意图**（`enabled`）永不被反馈覆盖。
 
 ## 5. 演进路线
 

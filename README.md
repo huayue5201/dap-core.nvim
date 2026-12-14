@@ -82,11 +82,15 @@ registry:register({
 | `snapshot()` | 纯数据快照，给 UI/AI（`sessions` / `active_session` / `breakpoints` / `kinds`） |
 | `resolve(anchor)` | 光标锚点 → 已有断点 + 可建类型（同步只读，UI 靠它不认识断点类型） |
 | `on(event, fn)` | 订阅，返回 `{ off() }` |
-| `query(name, args, cb)` | 只读异步查询（`stack_trace` / `variables` / `evaluate` …） |
+| `query(name, args, cb)` | 只读异步查询（`stack_trace` / `variables` / `evaluate` / `configurations` …） |
+| `launch(target, overrides)` | 按名字 / 下标 / 表启动，做变量替换与 adapter 解析 |
+| `configurations()` | 配置列表（给 UI 做 picker；core 自己从不弹窗） |
+| `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来） |
+| `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
 | `register_breakpoint_kind(desc)` | 扩展点 |
 
 意图：`breakpoint.add/add_at/toggle_at/remove/patch/set_enabled/toggle/clear/import`、
-`session.start/stop/restart/request`。
+`session.start/launch/stop/restart/request`、`config.add/remove/set_input`。
 
 会话层的三条策略（都不属于 DAP 协议，属于"别让调用方永远等下去"）：
 
@@ -109,24 +113,60 @@ core.apply({ type = "breakpoint.toggle_at", anchor = { path = file, line = 12, c
 `session.event.<name>` `breakpoint.added/updated/removed/cleared`
 `sync.sent/done/failed`。
 
+## 配置与 adapter
+
+`core` 只做 launch.json 的**语义**那一半（变量、覆盖、按名字选），不做文件格式那一半
+（jsonc、注释、schema 提示属于 UI/发行版）。
+
+```lua
+core.setup({
+	-- 内置 debugpy / delve；其他 adapter 显式注册一条"能说 DAP 的命令"
+	adapters = {
+		{
+			type = "lldb",
+			command = "codelldb",
+			args = { "--port", "0" },
+			-- 或者 transport = { kind = "tcp", host = "127.0.0.1", port = 5678 }
+		},
+	},
+	configurations = {
+		{ name = "Python: 当前文件", type = "debugpy", request = "launch",
+		  program = "${file}", cwd = "${workspaceFolder}" },
+	},
+	inputs = { port = 5678 },   -- ${input:port}
+})
+
+core.launch("Python: 当前文件")          -- 名字
+core.launch(1, { program = "other.py" }) -- 下标 + 覆盖（picker 里改参数就是它）
+```
+
+支持的变量：`${workspaceFolder}` `${workspaceFolderBasename}` `${file}` `${relativeFile}`
+`${fileBasename}` `${fileBasenameNoExtension}` `${fileDirname}` `${fileExtname}`
+`${env:NAME}` `${input:ID}`。
+
+**变量缺失不会被静默吞掉**：返回 `unresolved_input`（带 `detail.input`）或
+`unknown_variable`（带 `detail.variable`）。所以 UI 的流程是"launch 失败 → 看 code →
+弹输入框 → `apply{ type="config.set_input" }` → 再 launch"，AI 的流程是"看 code → 问用户"。
+`${command:...}` 明确报 `unsupported_variable`，而不是假装支持。
+
 ## 快速上手（debugpy）
 
 ```lua
 local core = require("dap-core")
 
-core.setup({})
+core.setup({
+	configurations = {
+		{ name = "Python: 当前文件", type = "debugpy", request = "launch",
+		  program = "${file}", cwd = "${workspaceFolder}", console = "internalConsole" },
+	},
+})
 
 core.apply({
 	type = "breakpoint.toggle_at",
 	anchor = { path = vim.fn.expand("%:p"), line = vim.fn.line(".") },
 })
 
-core.start({
-	type = "debugpy",
-	request = "launch",
-	transport = { kind = "stdio", command = "python3", args = { "-m", "debugpy.adapter" } },
-	arguments = { program = vim.fn.expand("%:p"), console = "internalConsole" },
-})
+core.launch("Python: 当前文件")
 
 core.on("session.stopped", function(e)
 	core.query("stack_trace", { thread_id = e.thread_id }, function(err, frames)
@@ -148,9 +188,12 @@ end)
 | 断点框架（5 种内置类型、配置期同步、响应回填） | 可用 |
 | 锚点解析（`from_anchor` / `matches` / `toggle_at` / `resolve`） | 可用 |
 | 会话策略（请求超时、反向请求、restart、关闭钩子） | 可用 |
-| 测试 | 86 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`、`tests/integration_restart.lua`） |
+| adapter 注册表 + configuration/变量替换 | 可用 |
+| 线日志（环形缓冲 + 落文件） | 可用 |
+| 断点反馈回写（`verified` / 行号修正 / `removed`） | 可用 |
+| 测试 | 116 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`、`tests/integration_restart.lua`、`tests/integration_launch.lua`） |
 | UI（sign / virtual text / 列表） | 未做，属阶段二 |
-| adapter 配置注册表 | 未做，当前由调用方给 `spec` |
+| exception 断点 / setVariable / 断点落盘 | 未做（P1） |
 
 阶段二计划：`dap-ui` 作为兄弟插件，只读 `snapshot()`、只 `apply()`。
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。

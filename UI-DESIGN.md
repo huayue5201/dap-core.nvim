@@ -162,8 +162,10 @@ core.setup({ env = {
 | 限制 | 影响 | 现状 |
 | --- | --- | --- |
 | 同一时间只有一个活跃会话 | 无法同时调 py + go | `snapshot().sessions` 已是列表（当前 0 或 1 项），`start` 第二个会被 `already_started` 拒绝 |
-| 断点不分会话 | 多会话时无法"只给 A 会话下断点" | `bp.session_id` / `bp.adapter_id` 字段已留，未使用 |
-| 无 adapter 注册表 | 调用方每次都要写完整 `spec` | 阶段二可加 `dap-core.adapters`，但它是便利层，不是核心 |
+| 断点不分会话 | 多会话时无法"只给 A 会话下断点" | `bp.adapter_id` 已由 adapter 反馈回填；`bp.session_id` 仍未使用 |
+| exception 断点不是 kind | 只能走 `session:set_exception_breakpoints` | P1：按描述符补一个 `position="none"` 的 kind |
+| 断点不落盘 | 重启 nvim 后断点消失 | P1：`store:persist()` 白名单已在描述符里，未接文件 |
+| ~~无 adapter 注册表~~ | ~~调用方每次都要写完整 `spec`~~ | 已落地：`core.register_adapter` + `core.launch(name)` + `${...}` 变量替换 |
 | 无反汇编/内存视图 | instruction / data 断点只能靠 API 建 | 属 UI 阶段，core 不需要知道 |
 | `startDebugging`（子会话）未实现 | js-debug 的子进程调试不可用 | 反向请求已回失败，adapter 走降级；多会话落地后再接 |
 

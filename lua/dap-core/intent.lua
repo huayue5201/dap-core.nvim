@@ -25,6 +25,10 @@ local REQUIRED = {
 	["session.stop"] = {},
 	["session.restart"] = {},
 	["session.request"] = { "command" },
+	["session.launch"] = {},
+	["config.add"] = { "config" },
+	["config.remove"] = { "name" },
+	["config.set_input"] = { "name" },
 }
 
 M.TYPES = (function()
@@ -76,22 +80,30 @@ function M.apply(ctx, intent)
 		end
 	end
 
-	local store = ctx.breakpoints.store
-	local registry = ctx.breakpoints.registry
-	local sync = ctx.breakpoints.sync
+	-- 只有断点类 intent 需要断点框架；配置/会话类 intent 不要求它存在
+	if intent.type:sub(1, 11) == "breakpoint." then
+		if type(ctx.breakpoints) ~= "table" or ctx.breakpoints.store == nil then
+			return nil, Err.new("invalid_context", "breakpoint intents need ctx.breakpoints")
+		end
+	end
+	local bps = ctx.breakpoints or {}
+	local store = bps.store
+	local registry = bps.registry
+	local sync = bps.sync
 	local session = ctx.session
 
 	if intent.type == "breakpoint.add" then
 		if not registry:get(intent.kind) then
-			return nil, Err.new("unknown_kind", "unknown breakpoint kind: " .. tostring(intent.kind), {
-				kinds = (function()
-					local ks = {}
-					for _, d in ipairs(registry:kinds()) do
-						table.insert(ks, d.name)
-					end
-					return ks
-				end)(),
-			})
+			return nil,
+				Err.new("unknown_kind", "unknown breakpoint kind: " .. tostring(intent.kind), {
+					kinds = (function()
+						local ks = {}
+						for _, d in ipairs(registry:kinds()) do
+							table.insert(ks, d.name)
+						end
+						return ks
+					end)(),
+				})
 		end
 		local payload = intent.payload or {}
 		-- 允许扁平写法：{ type="breakpoint.add", kind="function", name="main" }
@@ -110,18 +122,18 @@ function M.apply(ctx, intent)
 			return nil, err
 		end
 		return { breakpoint = bp, duplicate = err ~= nil }
-
 	elseif intent.type == "breakpoint.add_at" or intent.type == "breakpoint.toggle_at" then
 		-- UI/AI 只说"我在哪"，payload 由描述符的 from_anchor 生成。
 		-- 这条路径是断点类型可扩展性的关键：新增类型不需要改 intent。
 		local cand, cands = resolve_candidate(ctx, intent.anchor, intent.kind)
 		if not cand then
-			return nil, Err.new(
-				intent.kind and "kind_not_applicable" or "no_kind_for_anchor",
-				intent.kind and ("kind " .. tostring(intent.kind) .. " cannot be built at this anchor")
-					or "no breakpoint kind can be built at this anchor",
-				{ anchor = intent.anchor, candidates = kind_names(cands) }
-			)
+			return nil,
+				Err.new(
+					intent.kind and "kind_not_applicable" or "no_kind_for_anchor",
+					intent.kind and ("kind " .. tostring(intent.kind) .. " cannot be built at this anchor")
+						or "no breakpoint kind can be built at this anchor",
+					{ anchor = intent.anchor, candidates = kind_names(cands) }
+				)
 		end
 
 		if intent.type == "breakpoint.add_at" then
@@ -155,28 +167,24 @@ function M.apply(ctx, intent)
 			return nil, err
 		end
 		return { breakpoint = bp, kind = cand.kind, action = "removed" }
-
 	elseif intent.type == "breakpoint.remove" then
 		local bp = store:remove(intent.id)
 		if not bp then
 			return nil, Err.new("unknown_breakpoint", "no breakpoint with id " .. tostring(intent.id))
 		end
 		return { breakpoint = bp }
-
 	elseif intent.type == "breakpoint.patch" then
 		local bp, err = store:patch(intent.id, intent.payload)
 		if not bp then
 			return nil, err
 		end
 		return { breakpoint = bp }
-
 	elseif intent.type == "breakpoint.set_enabled" then
 		local bp, err = store:set_enabled(intent.id, intent.enabled == true)
 		if not bp then
 			return nil, err
 		end
 		return { breakpoint = bp }
-
 	elseif intent.type == "breakpoint.toggle" then
 		local bp = store:get(intent.id)
 		if not bp then
@@ -187,11 +195,9 @@ function M.apply(ctx, intent)
 			return nil, err
 		end
 		return { breakpoint = updated }
-
 	elseif intent.type == "breakpoint.clear" then
 		local removed = store:clear(intent.kind)
 		return { removed = removed }
-
 	elseif intent.type == "breakpoint.import" then
 		local res, err = store:import(intent.data)
 		if not res then
@@ -199,25 +205,76 @@ function M.apply(ctx, intent)
 		end
 		sync:invalidate()
 		return res
-
 	elseif intent.type == "session.start" then
 		local ok, err = session:start(intent.spec)
 		if not ok then
 			return nil, err
 		end
 		return { phase = session:phase() }
-
 	elseif intent.type == "session.stop" then
 		session:stop(intent.reason, { terminate_debuggee = intent.terminate_debuggee })
 		return { phase = session:phase() }
-
 	elseif intent.type == "session.restart" then
 		local ok, err = session:restart({ arguments = intent.arguments, mode = intent.mode })
 		if not ok then
 			return nil, err
 		end
 		return { phase = session:phase() }
-
+	elseif intent.type == "session.launch" then
+		-- 三种入口：给整张配置 / 给已注册配置的名字或下标 / 只给 adapter
+		local cfg = intent.config
+		if cfg == nil and intent.name ~= nil then
+			cfg = ctx.configs:get(intent.name)
+			if not cfg then
+				return nil,
+					Err.new("unknown_configuration", "no configuration named " .. tostring(intent.name), {
+						name = intent.name,
+						known = ctx.configs:names(),
+					})
+			end
+		end
+		if cfg == nil and intent.adapter then
+			cfg = { type = intent.adapter }
+		end
+		if cfg == nil then
+			return nil, Err.new("invalid_intent", "session.launch needs config, name or adapter")
+		end
+		if intent.overrides then
+			cfg = ctx.configs:merge(cfg, intent.overrides)
+		end
+		local adapter_type = intent.adapter or cfg.type
+		local spec, err = ctx.adapters.resolve(adapter_type, cfg, ctx.config_context())
+		if not spec then
+			return nil, err
+		end
+		local ok, serr = session:start(spec)
+		if not ok then
+			return nil, serr
+		end
+		-- 回填最后一次解析结果：UI/AI 需要知道"实际发了什么"（变量替换后）
+		ctx.bus:emit("session.launching", { spec = spec })
+		return { phase = session:phase(), spec = spec }
+	elseif intent.type == "config.add" then
+		local res, err = ctx.configs:add(intent.config)
+		if not res then
+			return nil, err
+		end
+		ctx.bus:emit("config.added", { name = res.name, type = res.type })
+		return { name = res.name, type = res.type }
+	elseif intent.type == "config.remove" then
+		if not ctx.configs:remove(intent.name) then
+			return nil,
+				Err.new("unknown_configuration", "no configuration named " .. tostring(intent.name), {
+					name = intent.name,
+				})
+		end
+		ctx.bus:emit("config.removed", { name = intent.name })
+		return { name = intent.name }
+	elseif intent.type == "config.set_input" then
+		-- ${input:name} 的答案：UI 弹完输入框、AI 问完用户，都从这里回填
+		ctx.configs.inputs[intent.name] = intent.value
+		ctx.bus:emit("config.input", { name = intent.name, value = intent.value })
+		return { name = intent.name }
 	elseif intent.type == "session.request" then
 		-- 透传任意 DAP 请求；回调通过 bus 的 session.response.<command> 事件外发
 		local seq, err = session:request(intent.command, intent.arguments or {}, function(e, body)

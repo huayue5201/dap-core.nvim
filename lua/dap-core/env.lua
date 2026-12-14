@@ -41,6 +41,17 @@ local function default_env()
 				end
 			end
 		end,
+		-- ${workspaceFolder} / ${file} 的默认来源（纯 Lua 宿主返回 nil，由调用方显式传入）
+		cwd = function()
+			return vim and vim.fn and vim.fn.getcwd() or nil
+		end,
+		current_file = function()
+			if not (vim and vim.fn) then
+				return nil
+			end
+			local f = vim.fn.expand("%:p")
+			return f ~= "" and f or nil
+		end,
 		now = function()
 			local luv = get_uv()
 			return luv and luv.now() or os.time() * 1000

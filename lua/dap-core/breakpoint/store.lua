@@ -78,6 +78,7 @@ function Store:add(kind, payload, opts)
 		kind = kind,
 		payload = util.copy(payload),
 		status = opts.status or "pending",
+		verified = false,
 		enabled = opts.enabled ~= false,
 		origin = opts.origin, -- { bufnr, line, column } | { source = "ai" } | ...
 		adapter_id = opts.adapter_id,
@@ -202,8 +203,11 @@ function Store:set_status(id, status, detail)
 	if not STATUS[status] then
 		return nil, Err.new("invalid_status", "unknown status: " .. tostring(status))
 	end
-	if bp.status ~= status or detail ~= nil then
+	-- verified 是 status 的派生布尔（UI 最爱读的字段），保持两者不会互相矛盾
+	local verified = status == "verified"
+	if bp.status ~= status or detail ~= nil or bp.verified ~= verified then
 		bp.status = status
+		bp.verified = verified
 		bp.status_detail = detail
 		self:_bump(bp.kind, "breakpoint.status", bp)
 	end
@@ -246,6 +250,61 @@ function Store:clear(kind)
 end
 
 --- 可序列化快照（UI / AI 读这个，不读内部表）
+--- 把 adapter 的 Breakpoint 反馈写回 store。
+--- adapter 是唯一知道 verified 的人；这里只做"把答案落到唯一的真值上"，
+--- 不改用户意图（enabled 与 status 正交）。
+---@param el table  DAP Breakpoint（{ id, verified, line, source, message }）
+---@param opts { reason:string?, kind:string? }?  reason: changed|new|removed
+---@return dap_core.Breakpoint? bp
+function Store:reconcile(el, opts)
+	opts = opts or {}
+	if type(el) ~= "table" then
+		return nil
+	end
+	local found
+	if el.id ~= nil then
+		for _, bp in pairs(self._by_id) do
+			if bp.adapter_id == el.id then
+				found = bp
+				break
+			end
+		end
+	end
+	if not found and type(el.source) == "table" and el.source.path and el.line then
+		local kind = opts.kind or "source"
+		for _, bp in ipairs(self._by_kind[kind] or {}) do
+			local p = bp.payload
+			if p.line == el.line and type(p.source) == "table" and p.source.path == el.source.path then
+				found = bp
+				break
+			end
+		end
+	end
+	if not found then
+		-- 可能是别的客户端设的断点（或 adapter 自己生成的），core 不擅自认领
+		return nil
+	end
+	if el.id ~= nil then
+		found.adapter_id = el.id
+	end
+	found.message = el.message
+	found.updated_at = os.time()
+	if opts.reason == "removed" then
+		-- 用户意图还在，只是 adapter 侧没了：回到 pending，下一次 flush 会重发
+		found.status = "pending"
+		found.verified = false
+	else
+		found.verified = el.verified == true
+		found.status = found.verified and "verified" or "rejected"
+		if el.line and found.payload.line ~= el.line then
+			-- adapter 会修正行号（例如停在函数体第一行）；payload 是唯一真值
+			found.payload.line = el.line
+		end
+	end
+	self:_bump(found.kind, "breakpoint.updated", found)
+	return found
+end
+
 function Store:snapshot()
 	-- 所有已注册类型都出现（空的给空表）：UI 不必分支判断"这个类型存不存在"。
 	local names, seen = {}, {}

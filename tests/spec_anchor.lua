@@ -215,7 +215,7 @@ describe("breakpoint.toggle_at", function()
 	it("does not confuse a line breakpoint with a column breakpoint", function()
 		local c = fresh()
 		local anchor = { path = "/tmp/a.py", line = 5, column = 3 }
-		c.apply({ type = "breakpoint.add_at", anchor = anchor })  -- source
+		c.apply({ type = "breakpoint.add_at", anchor = anchor }) -- source
 		local r = assert(c.apply({ type = "breakpoint.toggle_at", anchor = anchor, kind = "column" }))
 		assert_eq("added", r.action)
 		local snap = c.snapshot().breakpoints

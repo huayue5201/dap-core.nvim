@@ -73,9 +73,7 @@ function M.new(opts)
 end
 
 function Session:is_active()
-	return self.protocol ~= nil
-		and not self._closed
-		and REQUEST_STATES[self.state:get()] == true
+	return self.protocol ~= nil and not self._closed and REQUEST_STATES[self.state:get()] == true
 end
 
 function Session:phase()
@@ -407,7 +405,6 @@ function Session:_on_event(event, body)
 		end
 		self.state:to("configuring")
 		self:_run_configure_hooks(1)
-
 	elseif event == "stopped" then
 		if self.state:is("running") or self.state:is("configuring") then
 			self.state:to("stopped", { reason = body.reason })
@@ -426,34 +423,28 @@ function Session:_on_event(event, body)
 			all_threads_stopped = body.allThreadsStopped,
 			hit_breakpoint_ids = body.hitBreakpointIds,
 		})
-
 	elseif event == "continued" then
 		self.stopped = nil
 		if self.state:is("stopped") then
 			self.state:to("running", { reason = body.reason })
 		end
 		self.bus:emit("session.continued", { thread_id = body.threadId, all_threads = body.allThreadsContinued })
-
 	elseif event == "exited" then
 		self.bus:emit("session.exited", { exit_code = body.exitCode })
-
 	elseif event == "terminated" then
 		self.bus:emit("session.terminated", { restart = body.restart })
 		if not self.state:is("terminated") then
 			self.state:to("terminating", { reason = "terminated" })
 			self.state:to("terminated")
 		end
-
 	elseif event == "breakpoint" then
 		self.bus:emit("session.breakpoint", {
 			reason = body.reason,
 			breakpoint = body.breakpoint,
 		})
-
 	elseif event == "capabilities" then
 		self.caps:merge(body.capabilities)
 		self.bus:emit("session.capabilities", { capabilities = self.caps:raw() })
-
 	elseif event == "thread" then
 		if body.reason == "started" then
 			self.threads[body.threadId] = { id = body.threadId, name = "Unknown" }
@@ -461,7 +452,6 @@ function Session:_on_event(event, body)
 			self.threads[body.threadId] = nil
 		end
 		self.bus:emit("session.thread", { reason = body.reason, thread_id = body.threadId })
-
 	elseif event == "output" then
 		self.bus:emit("session.output", {
 			category = body.category,
@@ -652,8 +642,7 @@ function Session:stop(reason, opts)
 	end
 	-- DAP: terminateDebuggee 缺省为 true（用户点了"停止调试"通常希望进程一起死）
 	local args = {
-		terminateDebuggee = opts.terminate_debuggee ~= nil and opts.terminate_debuggee
-			or reason == "terminate",
+		terminateDebuggee = opts.terminate_debuggee ~= nil and opts.terminate_debuggee or reason == "terminate",
 	}
 
 	if self.caps:supports("terminate_request") and reason == "terminate" and not opts.restart then

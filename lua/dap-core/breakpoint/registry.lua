@@ -37,10 +37,7 @@ local function normalize(name, d)
 		error(Err.new("invalid_descriptor", "bad scope: " .. tostring(scope), { name = name }), 3)
 	end
 	if scope == "buffer" and position ~= "source" then
-		error(
-			Err.new("invalid_descriptor", "buffer-scoped kind must be positional (source)", { name = name }),
-			3
-		)
+		error(Err.new("invalid_descriptor", "buffer-scoped kind must be positional (source)", { name = name }), 3)
 	end
 	check_fn("encode", d.encode)
 	-- 锚点解析：编辑器的位置 → payload；反向：payload 是否落在这个位置。
