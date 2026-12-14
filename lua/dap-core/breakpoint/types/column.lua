@@ -27,6 +27,24 @@ return {
 		return true
 	end,
 
+	-- 只有锚点带列信息时才产生列断点（否则和 source 重复）
+	from_anchor = function(a)
+		if type(a) ~= "table" or type(a.path) ~= "string" or type(a.line) ~= "number" then
+			return nil
+		end
+		if type(a.column) ~= "number" or a.column < 1 then
+			return nil
+		end
+		return { source = { path = a.path }, line = a.line, column = a.column }
+	end,
+
+	matches = function(p, a)
+		return type(p.source) == "table"
+			and p.source.path == a.path
+			and p.line == a.line
+			and p.column == a.column
+	end,
+
 	encode = function(bp)
 		local p = bp.payload
 		return {

@@ -13,6 +13,7 @@ local Protocol = require("dap-core.protocol")
 local Transport = require("dap-core.transport")
 local bus_mod = require("dap-core.bus")
 local env_mod = require("dap-core.env")
+local util = require("dap-core.util")
 
 local M = {}
 
@@ -28,6 +29,8 @@ function M.new(opts)
 	local bus = opts.bus or bus_mod.new()
 	local env = opts.env or env_mod.get()
 	local self = setmetatable({
+		-- 会话标识：UI/AI 用它做多会话路由（当前同一时间只有一个活跃会话，但 id 已就位）
+		id = opts.id or util.uid("session"),
 		bus = bus,
 		env = env,
 		caps = opts.caps or Caps.new(nil),
@@ -35,6 +38,8 @@ function M.new(opts)
 		transport = nil,
 		adapter = nil,
 		threads = {},
+		-- 最近一次 stopped 的语义快照（UI 只读；resumed 时清空）
+		stopped = nil,
 		_configure_hooks = {},
 		_configured = false,
 		_closed = false,
@@ -299,6 +304,13 @@ function Session:_on_event(event, body)
 		if self.state:is("running") or self.state:is("configuring") then
 			self.state:to("stopped", { reason = body.reason })
 		end
+		self.stopped = {
+			reason = body.reason,
+			description = body.description,
+			thread_id = body.threadId,
+			all_threads_stopped = body.allThreadsStopped,
+			hit_breakpoint_ids = body.hitBreakpointIds,
+		}
 		self.bus:emit("session.stopped", {
 			reason = body.reason,
 			description = body.description,
@@ -308,6 +320,7 @@ function Session:_on_event(event, body)
 		})
 
 	elseif event == "continued" then
+		self.stopped = nil
 		if self.state:is("stopped") then
 			self.state:to("running", { reason = body.reason })
 		end

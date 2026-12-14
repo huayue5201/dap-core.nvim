@@ -26,6 +26,26 @@ return {
 		return true
 	end,
 
+	-- 地址来自反汇编视图；anchor.address 是简写
+	from_anchor = function(a)
+		if type(a) ~= "table" then
+			return nil
+		end
+		local ref = a.instruction_reference or a.address
+		if type(ref) ~= "string" or ref == "" then
+			return nil
+		end
+		return { instruction_reference = ref }
+	end,
+
+	matches = function(p, a)
+		if type(a) ~= "table" then
+			return false
+		end
+		local ref = a.instruction_reference or a.address
+		return p.instruction_reference ~= nil and p.instruction_reference == ref
+	end,
+
 	encode = function(bp)
 		local p = bp.payload
 		return {

@@ -42,10 +42,10 @@ core.on("sync.done", function(p)
 	note("sync done %s", p.group)
 end)
 
+-- 用锚点 API：调用方只说"在这个文件的第 6 行"，由描述符决定成哪种断点
 local bp = assert(core.apply({
-	type = "breakpoint.add",
-	kind = "source",
-	payload = { source = { path = script }, line = 6 },
+	type = "breakpoint.toggle_at",
+	anchor = { path = script, line = 6 },
 }).breakpoint)
 
 local stops = 0
@@ -87,7 +87,7 @@ end, 100)
 
 local snap = core.snapshot()
 print("---")
-print("reached=" .. tostring(reached) .. " stops=" .. stops .. " bp_status=" .. tostring(snap.breakpoints.kinds.source[1].status))
+print("reached=" .. tostring(reached) .. " stops=" .. stops .. " bp_status=" .. tostring(snap.breakpoints.kinds.source[1].status) .. " sessions=" .. #snap.sessions .. " session_id=" .. tostring(snap.active_session))
 
 vim.fn.delete(script)
 

@@ -21,6 +21,18 @@ return {
 		return true
 	end,
 
+	-- 函数断点无法从源码行推导（要符号解析），只有锚点自带名字时才成立。
+	from_anchor = function(a)
+		if type(a) ~= "table" or type(a.name) ~= "string" or a.name == "" then
+			return nil
+		end
+		return { name = a.name }
+	end,
+
+	matches = function(p, a)
+		return type(a) == "table" and p.name ~= nil and p.name == a.name
+	end,
+
 	encode = function(bp)
 		local p = bp.payload
 		return {

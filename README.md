@@ -79,13 +79,22 @@ registry:register({
 | --- | --- |
 | `setup(opts)` | 组装。`opts.env` 可注入调度/通知（纯 Lua 宿主） |
 | `apply(intent)` | 唯一的写入口，返回结果或结构化错误，**不抛异常、不等待往返** |
-| `snapshot()` | 纯数据快照，给 UI/AI |
+| `snapshot()` | 纯数据快照，给 UI/AI（`sessions` / `active_session` / `breakpoints` / `kinds`） |
+| `resolve(anchor)` | 光标锚点 → 已有断点 + 可建类型（同步只读，UI 靠它不认识断点类型） |
 | `on(event, fn)` | 订阅，返回 `{ off() }` |
 | `query(name, args, cb)` | 只读异步查询（`stack_trace` / `variables` / `evaluate` …） |
 | `register_breakpoint_kind(desc)` | 扩展点 |
 
-意图：`breakpoint.add/remove/patch/set_enabled/toggle/clear/import`、
+意图：`breakpoint.add/add_at/toggle_at/remove/patch/set_enabled/toggle/clear/import`、
 `session.start/stop/request`。
+
+`add_at` / `toggle_at` 是 UI 的主路径：调用方给锚点（`{path, line, column}` 等），
+由描述符的 `from_anchor` 翻译成 payload：
+
+```lua
+core.apply({ type = "breakpoint.toggle_at", anchor = { path = file, line = 12 } })
+core.apply({ type = "breakpoint.toggle_at", anchor = { path = file, line = 12, column = 4 }, kind = "column" })
+```
 
 事件：`session.state` `session.stopped` `session.continued` `session.terminated`
 `session.event.<name>` `breakpoint.added/updated/removed/cleared`
@@ -99,9 +108,8 @@ local core = require("dap-core")
 core.setup({})
 
 core.apply({
-	type = "breakpoint.add",
-	kind = "source",
-	payload = { source = { path = vim.fn.expand("%:p") }, line = vim.fn.line(".") },
+	type = "breakpoint.toggle_at",
+	anchor = { path = vim.fn.expand("%:p"), line = vim.fn.line(".") },
 })
 
 core.start({
@@ -129,10 +137,12 @@ end)
 | --- | --- |
 | 状态机 / transport / protocol / session | 可用 |
 | 断点框架（5 种内置类型、配置期同步、响应回填） | 可用 |
-| 测试 | 38 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`） |
+| 锚点解析（`from_anchor` / `matches` / `toggle_at` / `resolve`） | 可用 |
+| 测试 | 63 单测（`luajit tests/run.lua`）+ debugpy 端到端（`tests/integration_debugpy.lua`） |
 | UI（sign / virtual text / 列表） | 未做，属阶段二 |
 | adapter 配置注册表 | 未做，当前由调用方给 `spec` |
 
 阶段二计划：`dap-ui` 作为兄弟插件，只读 `snapshot()`、只 `apply()`。
+UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。
 阶段三：AI 拿到的是同一份 `snapshot()`，它能做的操作正好是 `apply()` 的意图集合——
 没有"让 AI 直接改状态"这种后门。

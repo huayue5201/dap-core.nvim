@@ -58,9 +58,22 @@
 ---@field decode     fun(el, bp)   -- DAP 响应元素 → 回填 bp.status/id
 ---@field merge_into_source boolean -- 是否并入 setBreakpoints（如 column）
 ---@field persist    string[]      -- 持久化字段白名单
+---@field from_anchor fun(anchor):table? -- 编辑器位置 → payload（UI 只说"我在哪"）
+---@field matches      fun(payload, anchor):boolean -- 反向命中，用于 toggle
 ```
 
 有了它，"各种调试器的断点类型"不再是 core 的工作量，而是描述符的工作量。
+
+**这两行 `from_anchor` / `matches` 是断点可扩展性的最后一环。** 缺了它们，UI 必须知道
+"source 需要 path+line、instruction 需要地址"，于是 UI 里长出 `if kind == "source"`，
+类型扩展性在 UI 层归零。加完之后，UI 的按键永远只有一句：
+
+```lua
+core.apply({ type = "breakpoint.toggle_at", anchor = { path = file, line = ln } })
+```
+
+锚点（anchor）是跨层的中性词汇：`{ path, line, column, name, address, data_id, bufnr }`。
+core 不解释它，描述符自己决定吃不吃；`core.resolve(anchor)` 把候选与既有断点一起交出来。
 
 ### P3 状态机显式，请求受状态约束
 `suspended` 的 DAP 请求（`stackTrace`、`scopes`、`variables`）只有在 `stopped`
@@ -93,6 +106,7 @@ local core = require("dap-core")
 core.setup({ env = {...} })          -- 注入环境（可选）
 core.apply(intent)      -> ok, err   -- 所有写操作的唯一入口
 core.snapshot()         -> table     -- 所有读操作的唯一入口（纯数据，可序列化）
+core.resolve(anchor)    -> table     -- 位置 → 已有断点 + 可建类型（同步、只读）
 core.on(event, fn)      -> handle    -- 订阅，返回可取消的 handle
 core.register_breakpoint_kind(name, descriptor)  -- 唯一扩展公开点
 ```
@@ -101,6 +115,7 @@ intent 是纯数据，可被任意来源构造（键位、脚本、AI）：
 
 ```lua
 core.apply({ type = "breakpoint.add", kind = "function", name = "main" })
+core.apply({ type = "breakpoint.toggle_at", anchor = { path = f, line = 12 } })
 core.apply({ type = "breakpoint.set_enabled", id = "...", enabled = false })
 core.apply({ type = "session.launch", adapter = "debugpy", config = {...} })
 core.apply({ type = "session.request", command = "evaluate", arguments = {...} })
@@ -115,12 +130,13 @@ core.apply({ type = "session.request", command = "evaluate", arguments = {...} }
 - 不做 keymap 与 command（只提供 intent 名，映射由 UI 层决定）
 - 不做 adapter 安装器、不做 launch.json 的完整语义（只做变量替换与最小校验）
 - 不做"自动跳转到停止处"这类用户策略（core 只发 `session.stopped` 事件）
-- 不做多会话并存的复杂调度（阶段一：单会话；结构上预留 `session_id`）
+- 不做多会话并存的复杂调度（阶段一：单会话；`snapshot().sessions` 已是列表，`start` 第二个报 `already_started`）
 
 ## 5. 演进路线
 
 - **阶段一（本仓库当前）**：状态机 + 断点 store/registry/sync + 最小 session。
   可用性标准：能对一个真实 adapter 完成 initialize → 设四类断点 → configurationDone。
-- **阶段二**：UI 层（独立仓库，只依赖 `snapshot`/`apply`/`on`）。
+- **阶段二**：UI 层（独立仓库，只依赖 `snapshot`/`apply`/`resolve`/`on`）。
+  约束见 `UI-DESIGN.md`：状态白名单、extmark sign、scratch buffer 面板、行漂移对账。
 - **阶段三**：AI 层（把 snapshot 喂给模型，把模型输出解析成 intent）。
   因为 ABI 是数据，阶段三不需要改动 core。

@@ -77,18 +77,67 @@ function M.apply(intent)
 	return res, err
 end
 
+--- 编辑器锚点 → 断点候选 + 已存在的断点。UI 的"这行能不能下断点/现在有什么"就靠它。
+--- 纯同步、只读、无副作用，可被抓帧测试。
+function M.resolve(anchor)
+	local c = M._ensure()
+	if type(anchor) ~= "table" then
+		return nil, Err.new("invalid_anchor", "anchor must be a table", { got = type(anchor) })
+	end
+	return {
+		anchor = anchor,
+		existing = c.breakpoints.store:at(anchor),
+		candidates = (function()
+			local out = {}
+			for _, cand in ipairs(c.breakpoints.registry:candidates(anchor, c.session.caps)) do
+				table.insert(out, { kind = cand.kind, label = cand.label, payload = cand.payload })
+			end
+			return out
+		end)(),
+	}
+end
+
+---@return table view
+local function session_view(s)
+	return {
+		id = s.id,
+		adapter = s.adapter
+				and {
+					type = s.adapter.type,
+					name = s.adapter.name,
+					request = s.adapter.request,
+				}
+			or nil,
+		phase = s:phase(),
+		capabilities = s.caps:raw(),
+		capabilities_known = s.caps:known(),
+		threads = s.threads,
+		stopped = s.stopped,
+	}
+end
+
 --- 读操作唯一入口。返回纯数据（可 JSON 序列化，可直接喂给 AI）。
+--- 结构约定（UI 必须按这个读）：
+---   sessions       活跃会话列表（当前 0 或 1 个）
+---   active_session 活跃会话 id
+---   phase/adapter/capabilities/threads  活跃会话的便捷别名（旧字段，等价于 sessions[1] 的同名字段）
 function M.snapshot()
 	local c = M._ensure()
-	local snap = {
-		phase = c.session:phase(),
-		adapter = c.session.adapter and {
-			type = c.session.adapter.type,
-			request = c.session.adapter.request,
-		} or nil,
-		capabilities = c.session.caps:raw(),
-		capabilities_known = c.session.caps:known(),
-		threads = c.session.threads,
+	local view = session_view(c.session)
+	local sessions = {}
+	if view.phase ~= "detached" then
+		table.insert(sessions, view)
+	end
+	return {
+		sessions = sessions,
+		active_session = sessions[1] and view.id or nil,
+		-- 兼容别名：单会话时代的历史字段，UI 请改用 sessions
+		phase = view.phase,
+		adapter = view.adapter,
+		capabilities = view.capabilities,
+		capabilities_known = view.capabilities_known,
+		threads = view.threads,
+		stopped = view.stopped,
 		breakpoints = c.breakpoints.store:snapshot(),
 		kinds = (function()
 			local out = {}
@@ -101,12 +150,13 @@ function M.snapshot()
 					request = d.request,
 					capability = d.capability,
 					available = c.breakpoints.registry:enabled_for(d.name, c.session.caps),
+					-- 能否从编辑器锚点直接建立（决定 UI 是否在有光标时提供该类型）
+					anchorable = d.from_anchor ~= nil,
 				})
 			end
 			return out
 		end)(),
 	}
-	return snap
 end
 
 --- 订阅。事件名见 DESIGN.md 第 4 节；返回可 off 的句柄。

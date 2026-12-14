@@ -1,0 +1,162 @@
+# dap-ui 设计约束（阶段二）
+
+这份文档不描述 UI 长什么样（那是实现细节），只固定**UI 与 core 的边界**。
+违反其中任何一条，core 就不再是唯一真值 —— 那正是这个项目要避免的结局。
+
+## 0. 一句话
+
+> UI = `snapshot()` 的一个可丢弃投影 + 把 nvim 事件翻译成 intent 的转换器。
+
+## 1. 状态白名单
+
+UI **允许**持有（纯视图状态，丢了不影响调试语义）：
+
+| 允许 | 例子 |
+| --- | --- |
+| 窗口 / buffer id | 面板的 winid、scratch bufnr |
+| extmark id | 断点 sign、停住行高亮 |
+| 折叠状态 | stack frame 的展开/收起 |
+| 渲染指纹 | 上次渲染用的 snapshot 子集 hash |
+| 光标 / 滚动历史 | 面板里停在哪个 frame |
+
+UI **禁止**持有（要读就 `snapshot()`，要写就 `apply()`）：
+
+- 断点列表，哪怕"只是做缓存"；
+- `verified` / `rejected` 状态（那是 adapter 反馈，只存在于 core）；
+- 当前 frame、线程列表；
+- "会话是否在运行"之类的布尔量（读 `snapshot().sessions[i].phase`）。
+
+乐观更新也禁止：先改 UI 再发请求，adapter 拒绝时视觉就对不上了。
+`status` 字段存在的意义就是让 UI 不必猜。
+
+## 2. 三层，中间的纯
+
+```
+render/    snapshot 子集 → 渲染指令        纯函数，零 nvim 依赖，可快照测试
+view/      渲染指令 → nvim 原语            extmark / buffer / window
+controller/nvim 事件 → intent              uv / autocmd / keymap
+```
+
+`render/signs.lua` 的签名必须是：
+
+```lua
+---@param bps dap_core.Breakpoint[]
+---@return { path:string, line:number, text:string, hl:string, priority:number }[]
+render_signs(bps)
+```
+
+测试里塞一个手写 snapshot 断言输出即可，不需要开 nvim。
+这条线是 UI 能被测试和重构的唯一原因。
+
+## 3. 断点：位置从哪里来
+
+**UI 不认识断点类型。** 光标 → 锚点 → core 解析：
+
+```lua
+local anchor = { path = vim.api.nvim_buf_get_name(0), line = vim.fn.line(".") }
+local res = core.resolve(anchor)
+-- res.existing   这一行已有哪些断点（跨类型）
+-- res.candidates 这一行能建哪些断点，第一个是默认类型
+core.apply({ type = "breakpoint.toggle_at", anchor = anchor })
+core.apply({ type = "breakpoint.toggle_at", anchor = anchor, kind = "column" })  -- 显式指定
+```
+
+锚点字段约定：`path / line / column / name / address / instruction_reference / data_id / bufnr`。
+描述符用 `from_anchor(anchor)` 决定自己吃不吃这个锚点，用 `matches(payload, anchor)` 做反向命中。
+新增断点类型时 UI 一行都不用改 —— 这是 `resolve()` 存在的全部理由。
+
+**行漂移必须有人对账。** core 存的是行号，用户敲字插入三行它就错了。
+extmark 会跟着文本走，所以由 UI 负责：
+
+- 只对有断点的 buffer `nvim_buf_attach`；
+- `on_lines` 后 debounce ~200ms，读 extmark 位置；
+- 位置变了 → `apply({ type = "breakpoint.patch", id = …, payload = { line = new } })`。
+
+这是 UI 唯一一处"写语义状态"的地方，但它仍然走 `apply()`，可回放、可测试。
+
+## 4. 断点怎么画
+
+用 extmark sign（0.10+），不要 `sign_place`：
+
+```lua
+vim.api.nvim_buf_set_extmark(buf, ns, line - 1, 0, {
+	sign_text = "●", sign_hl_group = "DapBreakpointVerified", priority = 100,
+})
+```
+
+理由：buffer 局部（不污染全局 sign 组）、删行自动回收、可以带 priority 和 virt_text。
+
+视觉是 `(kind, status, enabled)` 的纯函数：
+
+| 条件 | 符号 | 高亮 |
+| --- | --- | --- |
+| enabled + verified | `●` | `DapBreakpointVerified` |
+| enabled + pending | `◐` | `DapBreakpointPending` |
+| enabled + rejected / error | `✕` | `DapBreakpointError` |
+| enabled + unsupported | `⊘` | `DapBreakpointDisabled` |
+| disabled | `○` | `DapBreakpointDisabled` |
+
+- 同一行多个断点：**一个 sign + `virt_text = ">2"`**，不叠 sign。
+- 条件 / hit_condition / log_message：同一 sign 上的 `virt_text` 摘要，截断 ~20 列。
+- 命名空间按用途分（`signs` / `stopped` / `hover`），互不影响清理。
+
+## 5. 面板
+
+**scratch buffer + 普通 split**，不自造浮窗框架。
+
+```lua
+local buf = vim.api.nvim_create_buf(false, true)
+vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].modifiable = "nofile", "hide", false
+```
+
+resize、`wincmd`、`:q`、鼠标选区、搜索全部免费。nvim-dap 的 763 行 widgets 就是为了在浮窗里
+重新实现这些，不要复刻。
+
+- 每行带 `user_data = { kind = "breakpoint", id = … }`，回车/删除键映射到 intent；
+- 面板刷新靠**指纹 diff**：对 snapshot 子集算 hash，变了才整块重画；
+- 单一焦点原则：`session.stopped` 时只做「高亮停住的行（可关）」+「按需打开 stopped 面板」。
+  不自动跳窗、不自动 `:e`、不抢焦点。要不要自动开是配置项，默认关。
+
+## 6. 事件 → 渲染
+
+`bus` 事件细粒度，渲染只吃 snapshot。controller 统一置脏 + 合并：
+
+```lua
+local dirty = {}
+local function mark(domain) dirty[domain] = true; schedule_flush() end
+-- 一帧只画一次；domain 之间互不牵连
+```
+
+- domain：`signs` / `stopped` / `threads` / `breakpoints` / `output` / `session`
+- `session.event.output` 这类流事件直接 append 到 buffer 末尾，**不进 snapshot、不触发重绘**；
+- 输出是流，面板是快照，生命周期不同，不要混在一个渲染路径里。
+
+## 7. 不要做
+
+- 通用 widget 框架（把浮窗抽象成可复用组件）—— 第二次需求就会开始扭曲；
+- 在 UI 里缓存断点做乐观更新；
+- 把 REPL 塞进面板渲染管线；
+- 默认塞满 `<leader>d*`。UI 只导出函数（`dap-ui.toggle("breakpoints")`、`dap-ui.set_breakpoint()`），
+  按键留给用户/发行版。
+
+## 8. core 侧已知限制
+
+| 限制 | 影响 | 现状 |
+| --- | --- | --- |
+| 同一时间只有一个活跃会话 | 无法同时调 py + go | `snapshot().sessions` 已是列表（当前 0 或 1 项），`start` 第二个会被 `already_started` 拒绝 |
+| 断点不分会话 | 多会话时无法"只给 A 会话下断点" | `bp.session_id` / `bp.adapter_id` 字段已留，未使用 |
+| 无 adapter 注册表 | 调用方每次都要写完整 `spec` | 阶段二可加 `dap-core.adapters`，但它是便利层，不是核心 |
+| 无反汇编/内存视图 | instruction / data 断点只能靠 API 建 | 属 UI 阶段，core 不需要知道 |
+
+## 9. 落地顺序
+
+1. ~~core：`from_anchor` / `matches` / `toggle_at` / `resolve`~~（已完成）
+2. ~~core：`snapshot().sessions` 结构~~（已完成，单会话限制见 §8）
+3. `render/` 纯函数 + 快照测试（无 nvim 依赖）
+4. signs（含行漂移对账）
+5. stopped 面板（stack + variables 两栏起步）
+6. breakpoints 列表面板 + toggle
+7. 之后才是线程 / 输出 / REPL / AI 视图
+
+AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply()` 的意图集合。
+没有"让 AI 直接改状态"的后门，也不需要有。

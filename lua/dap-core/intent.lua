@@ -6,12 +6,15 @@
 -- 这条分界线让 AI/UI 的输入可以被完整校验、回放、单测，而不需要 mock 掉 adapter。
 
 local Err = require("dap-core.error")
+local util = require("dap-core.util")
 
 local M = {}
 
 --- intent 的静态校验：未知 type 立即失败，未知字段不做猜测
 local REQUIRED = {
 	["breakpoint.add"] = { "kind" },
+	["breakpoint.add_at"] = { "anchor" },
+	["breakpoint.toggle_at"] = { "anchor" },
 	["breakpoint.remove"] = { "id" },
 	["breakpoint.patch"] = { "id", "payload" },
 	["breakpoint.set_enabled"] = { "id", "enabled" },
@@ -31,6 +34,29 @@ M.TYPES = (function()
 	table.sort(out)
 	return out
 end)()
+
+--- 把编辑器锚点解析成候选类型。返回 (首选候选, 全部候选)。
+--- kind 指定时只认该类型：位置表达不了它 —— 就报错，不静默换成别的类型。
+local function resolve_candidate(ctx, anchor, kind)
+	local cands = ctx.breakpoints.registry:candidates(anchor, ctx.session.caps)
+	if kind then
+		for _, c in ipairs(cands) do
+			if c.kind == kind then
+				return c, cands
+			end
+		end
+		return nil, cands
+	end
+	return cands[1], cands
+end
+
+local function kind_names(cands)
+	local out = {}
+	for _, c in ipairs(cands) do
+		table.insert(out, c.kind)
+	end
+	return out
+end
 
 ---@param ctx { breakpoints:table, session:table }
 ---@param intent table
@@ -83,6 +109,51 @@ function M.apply(ctx, intent)
 			return nil, err
 		end
 		return { breakpoint = bp, duplicate = err ~= nil }
+
+	elseif intent.type == "breakpoint.add_at" or intent.type == "breakpoint.toggle_at" then
+		-- UI/AI 只说"我在哪"，payload 由描述符的 from_anchor 生成。
+		-- 这条路径是断点类型可扩展性的关键：新增类型不需要改 intent。
+		local cand, cands = resolve_candidate(ctx, intent.anchor, intent.kind)
+		if not cand then
+			return nil, Err.new(
+				intent.kind and "kind_not_applicable" or "no_kind_for_anchor",
+				intent.kind and ("kind " .. tostring(intent.kind) .. " cannot be built at this anchor")
+					or "no breakpoint kind can be built at this anchor",
+				{ anchor = intent.anchor, candidates = kind_names(cands) }
+			)
+		end
+
+		if intent.type == "breakpoint.add_at" then
+			local payload = util.merge(cand.payload, intent.payload or {})
+			local bp, err = store:add(cand.kind, payload, { origin = intent.origin, enabled = intent.enabled })
+			if not bp then
+				return nil, err
+			end
+			return { breakpoint = bp, kind = cand.kind, duplicate = err ~= nil }
+		end
+
+		-- toggle：同类型同位置已存在则"启用→删除"（禁用状态优先恢复，避免和去重打架）
+		local existing = store:at(intent.anchor, cand.kind)[1]
+		if not existing then
+			local payload = util.merge(cand.payload, intent.payload or {})
+			local bp, err = store:add(cand.kind, payload, { origin = intent.origin })
+			if not bp then
+				return nil, err
+			end
+			return { breakpoint = bp, kind = cand.kind, action = "added" }
+		end
+		if not existing.enabled then
+			local bp, err = store:set_enabled(existing.id, true)
+			if not bp then
+				return nil, err
+			end
+			return { breakpoint = bp, kind = cand.kind, action = "enabled" }
+		end
+		local bp, err = store:remove(existing.id)
+		if not bp then
+			return nil, err
+		end
+		return { breakpoint = bp, kind = cand.kind, action = "removed" }
 
 	elseif intent.type == "breakpoint.remove" then
 		local bp = store:remove(intent.id)

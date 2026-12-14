@@ -43,6 +43,10 @@ local function normalize(name, d)
 		)
 	end
 	check_fn("encode", d.encode)
+	-- 锚点解析：编辑器的位置 → payload；反向：payload 是否落在这个位置。
+	-- 有这两个函数，UI 才能在不认识断点类型的前提下建断点（见 DESIGN.md P2）。
+	check_fn("from_anchor", d.from_anchor)
+	check_fn("matches", d.matches)
 	check_fn("decode", d.decode)
 	check_fn("validate", d.validate)
 	if d.available ~= nil and type(d.available) ~= "function" then
@@ -67,6 +71,8 @@ local function normalize(name, d)
 			return true
 		end,
 		available = d.available,
+		from_anchor = d.from_anchor,
+		matches = d.matches,
 		persist = persist,
 		required = d.required or {},
 		-- 同 request + 同 scope 的 kind 合并成一个 DAP 请求（column 与 source 即此例）
@@ -150,6 +156,23 @@ end
 function Registry:group_of(kind)
 	local d = self._kinds[kind]
 	return d and d.group_key or nil
+end
+
+--- 编辑器锚点 → 候选断点类型。
+--- anchor = { path, line, column, name, address, instruction_reference, data_id, bufnr }
+--- 返回按 order 排序的候选；第一个即"默认类型"（同一位置默认建哪种断点）。
+---@return { kind:string, label:string, payload:table, order:number }[]
+function Registry:candidates(anchor, caps)
+	local out = {}
+	for _, d in ipairs(self:kinds()) do
+		if d.from_anchor and self:enabled_for(d.name, caps) then
+			local ok, payload = pcall(d.from_anchor, anchor)
+			if ok and type(payload) == "table" then
+				table.insert(out, { kind = d.name, label = d.label, payload = payload, order = d.order })
+			end
+		end
+	end
+	return out
 end
 
 --- 该类型在当前能力下是否可用

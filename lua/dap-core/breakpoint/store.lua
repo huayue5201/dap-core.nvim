@@ -139,6 +139,30 @@ function Store:by_group(registry)
 	return out
 end
 
+--- 落在某个锚点上的断点。给 toggle/UI 用：读操作，不改状态。
+--- kind 为空时跨所有类型（UI 想知道"这一行有几个断点"）；指定 kind 时只比同类型
+--- （source 与 column 在同一行会同时命中，所以写操作必须指定 kind）。
+---@param anchor table
+---@param kind string?
+---@return dap_core.Breakpoint[]
+function Store:at(anchor, kind)
+	local out = {}
+	local registry = self._registry
+	if not registry then
+		return out
+	end
+	for _, bp in ipairs(self:list(kind)) do
+		local d = registry:get(bp.kind)
+		if d and d.matches and d.matches(bp.payload, anchor) then
+			table.insert(out, bp)
+		end
+	end
+	table.sort(out, function(a, b)
+		return tostring(a.id) < tostring(b.id)
+	end)
+	return out
+end
+
 ---@param id string
 ---@param patch table  payload 字段的浅合并
 function Store:patch(id, patch)
@@ -223,15 +247,35 @@ end
 
 --- 可序列化快照（UI / AI 读这个，不读内部表）
 function Store:snapshot()
-	local kinds = {}
-	for _, k in ipairs(util.keys(self._by_kind)) do
-		local list = {}
-		for _, bp in ipairs(self._by_kind[k]) do
-			table.insert(list, util.copy(bp))
+	-- 所有已注册类型都出现（空的给空表）：UI 不必分支判断"这个类型存不存在"。
+	local names, seen = {}, {}
+	local registry = self._registry
+	if registry then
+		for _, d in ipairs(registry:kinds()) do
+			if not seen[d.name] then
+				seen[d.name] = true
+				table.insert(names, d.name)
+			end
 		end
-		kinds[k] = list
 	end
-	return { version = self._version, kinds = kinds }
+	for _, k in ipairs(util.keys(self._by_kind)) do
+		if not seen[k] then
+			seen[k] = true
+			table.insert(names, k)
+		end
+	end
+
+	local kinds, list = {}, {}
+	for _, k in ipairs(names) do
+		local bucket = {}
+		for _, bp in ipairs(self._by_kind[k] or {}) do
+			local copy = util.copy(bp)
+			table.insert(bucket, copy)
+			table.insert(list, copy)
+		end
+		kinds[k] = bucket
+	end
+	return { version = self._version, kinds = kinds, list = list, count = #list }
 end
 
 --- 持久化：只导出描述符白名单内的字段（P2 的 persist）

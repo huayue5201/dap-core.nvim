@@ -29,6 +29,19 @@ return {
 		return true
 	end,
 
+	-- 光标/位置锚点 → payload。列信息由 column 类型负责，这里刻意丢弃：
+	-- "在这一行下断点"默认语义就是行断点。
+	from_anchor = function(a)
+		if type(a) ~= "table" or type(a.path) ~= "string" or type(a.line) ~= "number" then
+			return nil
+		end
+		return { source = { path = a.path }, line = a.line }
+	end,
+
+	matches = function(p, a)
+		return type(p.source) == "table" and p.source.path == a.path and p.line == a.line
+	end,
+
 	encode = function(bp)
 		local p = bp.payload
 		return {

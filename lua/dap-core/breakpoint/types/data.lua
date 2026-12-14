@@ -28,6 +28,18 @@ return {
 		return true
 	end,
 
+	-- 两段式：data_id 由调用方先向 adapter 问（dataBreakpointInfo），再带着锚点来建断点
+	from_anchor = function(a)
+		if type(a) ~= "table" or type(a.data_id) ~= "string" or a.data_id == "" then
+			return nil
+		end
+		return { data_id = a.data_id, access_type = a.access_type }
+	end,
+
+	matches = function(p, a)
+		return type(a) == "table" and p.data_id ~= nil and p.data_id == a.data_id
+	end,
+
 	encode = function(bp)
 		local p = bp.payload
 		return {

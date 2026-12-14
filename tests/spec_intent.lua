@@ -75,7 +75,8 @@ describe("intent api", function()
 		assert_false(c.snapshot().breakpoints.kinds["function"][1].enabled)
 
 		c.apply({ type = "breakpoint.remove", id = bp.id })
-		assert_eq(nil, c.snapshot().breakpoints.kinds["function"])
+		-- 空类型现在是空表（UI 无需判断类型是否存在）
+		assert_eq(0, #c.snapshot().breakpoints.kinds["function"])
 	end)
 
 	it("patches that break the descriptor contract are refused", function()
