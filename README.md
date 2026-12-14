@@ -572,3 +572,27 @@ ai.call("session_launch", { config = {
 
 阶段三：AI 拿到的是同一份 `snapshot()`，它能做的操作正好是 `apply()` 的意图集合——
 没有"让 AI 直接改状态"这种后门。
+
+## 语言注意事项（真机踩坑）
+
+**Rust（macOS，近期 rustc nightly 1.102 / ld-27106）**：cargo 的 dev profile 默认给
+`-C debuginfo=line` 且 `-C split-debuginfo=unpacked`，lldb-dap 会报
+`no variable information is available in debug info for this compile unit`，Locals 全是 `<error>`。
+在项目里加：
+
+```toml
+[profile.dev]
+debug = 2
+split-debuginfo = "packed"   # 生成 target/debug/<name>.dSYM，lldb-dap 才能拿到变量
+```
+
+另外 lldb-dap 按 C/C++ 处理表达式，除非配置里给 `sourceLanguages = { "rust" }`
+（`dap-ext.recipes.rust()` 和 `dap-ui.defaults` 已默认加上）。
+
+**Go（delve）**：`dlv dap --listen=127.0.0.1:{port}` 等就绪文本
+`DAP server listening` 之后才在 listen；提前 connect 会被吃掉首个请求。delve 描述符已按此处理，
+非终端下还需 `allowNonTerminalInteractive = true`。内置描述符会自动用 `dlv exec --style=...` 模式，
+纯 stdio 启动 `dlv dap` 不可用。
+
+**lldb-dap 能力边界**：不支持 `gotoTargets` / `stepInTargets` / `completions`，且收到不支持的请求
+可能直接断开连接；dap-ui 的查询入口会先查 `capabilities` 再发请求。
