@@ -39,7 +39,13 @@ function M.flush(name)
 		return true
 	end
 	vim.bo[st.buf].modifiable = true
-	vim.api.nvim_buf_set_lines(st.buf, -1, -1, false, pending)
+	-- 新 buffer 自带一个空行：第一批内容直接替换它，别让流窗口顶部永远空一行
+	local existing = vim.api.nvim_buf_get_lines(st.buf, 0, -1, false)
+	if #existing == 1 and existing[1] == "" then
+		vim.api.nvim_buf_set_lines(st.buf, 0, -1, false, pending)
+	else
+		vim.api.nvim_buf_set_lines(st.buf, -1, -1, false, pending)
+	end
 	trim(st.buf, st.max_lines)
 	vim.bo[st.buf].modifiable = false
 	if valid(st.win) and vim.api.nvim_win_get_buf(st.win) == st.buf then
