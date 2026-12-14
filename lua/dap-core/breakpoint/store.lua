@@ -81,6 +81,8 @@ function Store:add(kind, payload, opts)
 		status = opts.status or "pending",
 		verified = false,
 		enabled = opts.enabled ~= false,
+		-- 一次性断点（运行到光标）：命中或下一次停住后由 core 自己删掉，不落盘
+		temporary = opts.temporary or nil,
 		origin = opts.origin, -- { bufnr, line, column } | { source = "ai" } | ...
 		adapter_id = opts.adapter_id,
 		session_id = opts.session_id,

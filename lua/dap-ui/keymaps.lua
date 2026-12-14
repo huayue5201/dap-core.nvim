@@ -62,6 +62,16 @@ M.actions = {
 		local _, err = core().apply({ type = "session.pause" })
 		return notify_err(err)
 	end,
+	--- 运行到光标：当前行 + 当前文件（一次性断点，命中后自动消失）
+	run_to_cursor = function()
+		local name = vim.api.nvim_buf_get_name(0)
+		if name == "" then
+			return notify_err({ message = "buffer 没有文件名，无法运行到光标" })
+		end
+		local line = vim.api.nvim_win_get_cursor(0)[1]
+		local _, err = core().run_to_cursor(line, { path = name })
+		return notify_err(err)
+	end,
 	toggle_panel = function()
 		require("dap-ui.panel").toggle()
 	end,
@@ -79,6 +89,7 @@ M.defaults = {
 	["<S-F11>"] = { action = "step_out", desc = "dap: 单步跳出" },
 	["<F6>"] = { action = "pause", desc = "dap: 暂停" },
 	["<leader>du"] = { action = "toggle_panel", desc = "dap: 面板开关" },
+	["<leader>dR"] = { action = "run_to_cursor", desc = "dap: 运行到光标" },
 }
 
 --- 应用键位。

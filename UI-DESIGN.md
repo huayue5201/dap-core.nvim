@@ -208,6 +208,18 @@ require("dap-ui").terminal().list()   -- { {job, win, bufnr, title, alive}, ... 
 换新表会让"dap-ui 在 core.setup 之后才装 runInTerminal"对已存在会话不可见，
 adapter 那边收到的仍是 `supportsRunInTerminalRequest = false`（debugpy 因此根本不发请求）。
 
+### 6.6 改变量与运行到光标
+
+两个都刻意"不缓存、不乐观看待"：
+
+- 变量行 `e` → 单字段表单 → `variable.set`；成功后**重读同一个容器**（`variables` 带原来的
+  reference），不用提交的值做本地更新 —— adapter 可能拒绝（`const`、类型不符）或做类型转换，
+  `variable.changed` 里的 `value` 是它回报的那份。
+- 运行到光标 `<leader>dR` → `core.run_to_cursor(line, {path})`：DAP 没有临时断点，core 在下发
+  完 `setBreakpoints` 的**响应之后**才 `continue`（早一步发出去，adapter 里还没有这个断点，
+  程序会直接跑到结束），并且把它标成 `temporary`，任何一次停住后由 core 回收（不落盘、
+  不进 session 的断点答复聚合）。
+
 ## 7. 不要做
 
 - 通用 widget 框架（把浮窗抽象成可复用组件）—— 第二次需求就会开始扭曲；

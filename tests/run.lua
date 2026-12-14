@@ -118,6 +118,7 @@ for _, spec in ipairs({
 	"spec_multi",
 	"spec_watch",
 	"spec_env",
+	"spec_var",
 	"spec_keys",
 	"spec_ui_watch",
 	"spec_ai_context",

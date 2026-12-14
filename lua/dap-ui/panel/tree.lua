@@ -110,6 +110,7 @@ function M.rows(st)
 				expandable = can,
 				expanded = is_open,
 				ref = v.variablesReference,
+				parent_ref = ref, -- 改值要发给"变量所在的容器"，不是它自己的子引用
 				node = v,
 			})
 			if can and is_open then

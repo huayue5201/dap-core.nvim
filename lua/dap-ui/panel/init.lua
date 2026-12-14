@@ -95,6 +95,10 @@ local function jump_to(row)
 	end
 end
 
+local function row_is_variable(row)
+	return row ~= nil and row.kind == "var" and row.node ~= nil and row.node.name ~= nil
+end
+
 local function handle_row(row)
 	if not row then
 		return
@@ -157,10 +161,12 @@ local function keymaps(bufnr)
 			M.edit_current()
 		elseif section == "watch" then
 			M.edit_watch()
+		elseif row_is_variable(view:current_row()) then
+			M.edit_variable()
 		else
 			M.prompt_repl()
 		end
-	end, "dap-ui: 编辑断点 / 监视表达式 / REPL")
+	end, "dap-ui: 编辑断点 / 监视表达式 / 变量 / REPL")
 	map("x", function()
 		local section = current_section()
 		if section == "breakpoints" then
@@ -331,6 +337,49 @@ function M.add_watch(expression)
 			M.show_watch()
 		end,
 	})
+end
+
+--- 改变量的值（需要 adapter 支持 setVariable）。改完立刻重读同一个容器，
+--- 不做本地乐观更新：adapter 可能拒绝（const、类型不符）或做类型转换。
+function M.edit_variable(row)
+	row = row or (view and view:current_row())
+	if not row_is_variable(row) then
+		vim.notify("dap-ui: 光标不在变量行上", vim.log.levels.INFO)
+		return
+	end
+	local parent_ref = row.parent_ref
+	if not parent_ref then
+		vim.notify("dap-ui: 这个变量没有可写容器", vim.log.levels.INFO)
+		return
+	end
+	prompt._open({
+		title = "改变量 " .. tostring(row.node.name),
+		fields = { { key = "value", label = "值" } },
+		values = { value = row.node.value },
+		on_submit = function(values)
+			local _, err = ui_core().apply({
+				type = "variable.set",
+				variables_reference = parent_ref,
+				name = row.node.name,
+				value = values.value,
+			})
+			if err then
+				vim.notify("dap-ui: " .. tostring(err.message or err), vim.log.levels.WARN)
+				return
+			end
+			model:ensure_vars(parent_ref)
+		end,
+	})
+end
+
+function M.set_expression(expression, value)
+	local _, err = ui_core().apply({ type = "expression.set", expression = expression, value = value })
+	return err
+end
+
+function M.run_to_cursor(line, path)
+	local _, err = ui_core().run_to_cursor(line or vim.api.nvim_win_get_cursor(0)[1], { path = path })
+	return err
 end
 
 function M.edit_watch(w)

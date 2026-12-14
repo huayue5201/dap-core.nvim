@@ -38,6 +38,9 @@ local REQUIRED = {
 	["session.resume"] = {},
 	["session.pause"] = {},
 	["session.step"] = { "kind" },
+	["variable.set"] = { "variables_reference", "name", "value" },
+	["expression.set"] = { "expression", "value" },
+	["session.run_to_cursor"] = { "line" },
 	["watch.add"] = { "expression" },
 	["watch.remove"] = { "id" },
 	["watch.toggle"] = { "id" },
@@ -314,6 +317,157 @@ function M.apply(ctx, intent)
 			return nil, err
 		end
 		return { session_id = target.id, thread_id = tid, kind = intent.kind }
+	elseif intent.type == "variable.set" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		if target:phase() ~= "stopped" then
+			return nil,
+				Err.new("not_stopped", "cannot set a variable unless the session is stopped", {
+					session_id = target.id,
+					phase = target:phase(),
+				})
+		end
+		local caps = target.caps
+		if caps and caps.known and caps:known() and not caps:supports("set_variable") then
+			return nil,
+				Err.new("unsupported", "adapter does not support setVariable", {
+					capability = "supportsSetVariable",
+				})
+		end
+		local rev, rerr = target:set_variable({
+			variables_reference = intent.variables_reference,
+			name = intent.name,
+			value = intent.value,
+		}, function(verr, body)
+			if verr or not ctx.bus then
+				return
+			end
+			-- adapter 会回新的 value/type；UI 与 watch 都靠这个事件刷新
+			ctx.bus:emit("variable.changed", {
+				session_id = target.id,
+				variables_reference = intent.variables_reference,
+				name = intent.name,
+				value = body and body.value or intent.value,
+				type = body and body.type,
+				body = body,
+			})
+		end)
+		if rev == nil and rerr then
+			return nil, rerr
+		end
+		return {
+			session_id = target.id,
+			variables_reference = intent.variables_reference,
+			name = intent.name,
+			value = intent.value,
+		}
+	elseif intent.type == "expression.set" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		if target:phase() ~= "stopped" then
+			return nil,
+				Err.new("not_stopped", "cannot set an expression unless the session is stopped", {
+					session_id = target.id,
+					phase = target:phase(),
+				})
+		end
+		local function emit(body)
+			if not ctx.bus then
+				return
+			end
+			ctx.bus:emit("variable.changed", {
+				session_id = target.id,
+				expression = intent.expression,
+				value = body and body.value or intent.value,
+				type = body and body.type,
+				body = body,
+			})
+		end
+		local frame_id = intent.frame_id
+		if not frame_id then
+			-- core 不缓存栈帧（那是 UI 的投影），所以没给 frame_id 就先问 adapter 要栈顶
+			local tid = control_thread(target, intent)
+			if not tid then
+				return nil, Err.new("no_thread", "expression.set needs a frame", { session_id = target.id })
+			end
+			target:stack_trace(tid, function(serr, frames)
+				local top = frames and frames[1]
+				if serr or not top then
+					if ctx.bus then
+						ctx.bus:emit("session.error", { stage = "expression_set", err = serr or "no frame" })
+					end
+					return
+				end
+				target:set_expression(
+					{ expression = intent.expression, value = intent.value, frame_id = top.id },
+					function(verr, body)
+						if not verr then
+							emit(body)
+						end
+					end
+				)
+			end)
+			return { session_id = target.id, expression = intent.expression, pending = true, thread_id = tid }
+		end
+		local rev, rerr = target:set_expression({
+			expression = intent.expression,
+			value = intent.value,
+			frame_id = frame_id,
+		}, function(verr, body)
+			if not verr then
+				emit(body)
+			end
+		end)
+		if rev == nil and rerr then
+			return nil, rerr
+		end
+		return { session_id = target.id, expression = intent.expression, frame_id = frame_id }
+	elseif intent.type == "session.run_to_cursor" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		if not store or not sync then
+			return nil, Err.new("invalid_context", "run_to_cursor needs the breakpoint framework")
+		end
+		local path = intent.path or intent.file
+		if not path then
+			path = require("dap-core.env").get().current_file()
+		end
+		if not path then
+			return nil, Err.new("no_path", "run_to_cursor needs a file path")
+		end
+		if intent.line == nil then
+			return nil, Err.new("invalid_intent", "missing field: line", { type = intent.type })
+		end
+		-- 用"一次性断点"实现：DAP 没有临时断点，但 setBreakpoints 的语义足够
+		local bp, aerr = store:add("source", { source = { path = path }, line = intent.line }, { temporary = true })
+		if not bp then
+			return nil, aerr
+		end
+		local tid = control_thread(target, intent)
+		local out = { breakpoint = bp, path = path, line = intent.line, thread_id = tid, flushed = false }
+		-- 必须等 setBreakpoints 的响应回来再 continue：早一步发出去，
+		-- adapter 还没有这个断点，程序会直接跑到结束。
+		sync:flush_now(function(ferr)
+			if ferr then
+				out.error = ferr
+				return
+			end
+			out.flushed = true
+			if tid and target:phase() == "stopped" then
+				target:continue(tid)
+				out.continued = true
+			end
+			if ctx.bus then
+				ctx.bus:emit("session.run_to_cursor", { session_id = target.id, path = path, line = intent.line })
+			end
+		end)
+		return out
 	elseif intent.type == "watch.add" then
 		if not ctx.watches then
 			return nil, Err.new("invalid_context", "watch intents need ctx.watches")

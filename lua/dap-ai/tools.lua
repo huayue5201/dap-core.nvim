@@ -112,6 +112,18 @@ local META = {
 			thread_id = { type = "integer", desc = "线程 id" },
 		},
 	},
+	["variable.set"] = {
+		desc = "给已停住会话里的某个变量赋值（需 adapter 支持 setVariable）。variables_reference 取自 scopes/variables 结果。",
+		params = { variables_reference = "integer", name = "string", value = "string" },
+	},
+	["expression.set"] = {
+		desc = "给表达式赋值（需 adapter 支持 setExpression），适合改属性或调用 setter。省略 frame_id 用栈顶帧。",
+		params = { expression = "string", value = "string", frame_id = "integer?" },
+	},
+	["session.run_to_cursor"] = {
+		desc = "运行到指定行：放一个一次性断点再继续，命中后该断点自动消失。",
+		params = { line = "integer", path = "string?" },
+	},
 	["watch.add"] = {
 		desc = "加一个监视表达式；每次停住按当前帧求值（同表达式自动去重）。",
 		params = {

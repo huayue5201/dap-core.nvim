@@ -64,6 +64,27 @@ describe("dap-ui.panel.tree", function()
 		assert_eq(4, rows[6].depth)
 	end)
 
+	it("变量行带着父容器引用（改变量要发给容器，不是它自己的子引用）", function()
+		local rows = Tree.rows({
+			threads = { { id = 1 } },
+			selected_thread = 1,
+			frames = { { id = 10, name = "main", source = { path = "/a.py" }, line = 1 } },
+			selected_frame = 10,
+			scopes = { { name = "Locals", variablesReference = 100 } },
+			expanded = { ["scope:10:Locals"] = true, ["var:100:2:obj"] = true },
+			vars = {
+				[100] = {
+					{ name = "total", value = "3", variablesReference = 0 },
+					{ name = "obj", value = "{}", variablesReference = 200 },
+				},
+				[200] = { { name = "x", value = "1", variablesReference = 0 } },
+			},
+		})
+		assert_eq(100, rows[4].parent_ref, "total 的容器是 100")
+		assert_eq(100, rows[5].parent_ref, "obj 的容器也是 100")
+		assert_eq(200, rows[6].parent_ref, "嵌套变量的容器是它父亲 200")
+	end)
+
 	it("折叠的作用域不显示变量", function()
 		local rows = Tree.rows({
 			threads = { { id = 1 } },

@@ -105,6 +105,8 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
 | `register_breakpoint_kind(desc)` | 扩展点：新增一种断点类型只需注册描述符（可运行的例子见 `examples/assert-kind/`） |
 | `save_breakpoints(path?)` / `load_breakpoints(path?)` | 断点落盘（`setup{ breakpoint_file = path }` 则自动读、变更自动写） |
+| `run_to_cursor(line, opts)` | 运行到光标：放一次性断点 → 等 setBreakpoints 响应 → 继续；命中后断点自动删除 |
+| `set_variable{ variables_reference, name, value }` / `set_expression{ expression, value, frame_id? }` | 改变量；成功后发 `variable.changed`（值是 adapter 回报的，可能被它转换类型） |
 | `watches()` / `add_watch(expr)` / `remove_watch(id)` / `refresh_watches()` | 监视表达式（core 持有：每次停住按当前帧求值，继续运行即清结果） |
 | `save_watches(path?)` / `load_watches(path?)` | 监视表达式落盘（只存表达式，不存结果） |
 
@@ -227,6 +229,8 @@ end)
 | 监视表达式（core 持有 + 停住自动求值 + 落盘） | 可用 |
 | 标准键位（`dap-ui.keymaps`，显式启用） | 可用 |
 | 集成终端（`runInTerminal` → nvim 终端窗口） | 可用 |
+| 改变量的值（面板变量行 `e`，或 `set_variable`） | 可用 |
+| 运行到光标（`<leader>dR`，一次性断点） | 可用 |
 | `dap-ui`：断点编辑表单（条件 / 命中 / 日志点）、异常断点 picker | 可用 |
 | 第三方断点类型示例（`assert` 断点，只用公开 API） | 可用（`examples/assert-kind`） |
 | `dap-ai`：上下文投影 + 工具描述（不接模型、不发网络请求） | 可用 |

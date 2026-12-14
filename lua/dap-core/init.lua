@@ -163,6 +163,39 @@ function M.setup(opts)
 		end)
 	end
 
+	-- 一次性断点（运行到光标）：DAP 没有临时断点，所以命中/任意停住后由 core 回收，
+	-- 否则用户会在列表里看到一个自己没设过的断点，而且下次运行还会停。
+	bus:on("session.stopped", function()
+		local bps = ctx.breakpoints
+		if not bps then
+			return
+		end
+		local temps = bps.store:list(nil, function(bp)
+			return bp.temporary
+		end)
+		if #temps == 0 then
+			return
+		end
+		for _, bp in ipairs(temps) do
+			bps.store:remove(bp.id)
+		end
+		bps.sync:flush_now()
+	end)
+
+	-- 变量改了：监视表达式里可能引用了它，重新求值一次
+	bus:on("variable.changed", function(p)
+		local target = sessions[p.session_id] or session
+		local w = ctx.watches
+		if not (w and w:count() > 0 and target and target:phase() == "stopped") then
+			return
+		end
+		env_mod.get().schedule(function()
+			if target:phase() == "stopped" then
+				w:refresh(target, { thread_id = target.stopped and target.stopped.thread_id })
+			end
+		end)
+	end)
+
 	if opts.breakpoint_file then
 		local cancel
 		local function save()
@@ -522,6 +555,48 @@ end
 
 function M.remove_watch(id)
 	return M._ensure().watches:remove(id)
+end
+
+--- 运行到光标：在 line 上放一个一次性断点（path 默认当前文件），下发后继续。
+---@param line integer
+---@param opts { path:string?, session_id:string?, thread_id:string? }?
+function M.run_to_cursor(line, opts)
+	opts = opts or {}
+	local intent = { type = "session.run_to_cursor", line = line }
+	for k, v in pairs(opts) do
+		intent[k] = v
+	end
+	return M.apply(intent)
+end
+
+--- 改变量的值（需要 supportsSetVariable）。成功后发 `variable.changed`。
+function M.set_variable(args, cb)
+	local c = M._ensure()
+	local s = c.session
+	if not s then
+		return nil, Err.new("no_session", "no active session")
+	end
+	local kw = { session_id = s.id }
+	return c:apply({
+		type = "variable.set",
+		variables_reference = args.variables_reference or args.variablesReference,
+		name = args.name,
+		value = args.value,
+		session_id = args.session_id or kw.session_id,
+	}),
+		cb
+end
+
+--- 给表达式赋值（需要 supportsSetExpression）。省略 frame_id 时用栈顶帧。
+function M.set_expression(args, cb)
+	return M.apply({
+		type = "expression.set",
+		expression = args.expression,
+		value = args.value,
+		frame_id = args.frame_id or args.frameId,
+		session_id = args.session_id,
+	}),
+		cb
 end
 
 --- 手动重新求值（面板里的 `r`）。需要会话停住才有意义。
