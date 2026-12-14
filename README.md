@@ -362,11 +362,11 @@ require("dap-ui").keymaps({ prefix = "<leader>x", mappings = { ["<F5>"] = "conti
 `<leader>dl` 日志窗口、`<leader>dr` REPL buffer、`]B`/`[B` 跨文件跳断点。
 
 监视表达式：`require("dap-ui").add_watch("len(items)")` 或面板 `监视` section 里 `a` 添加、`e` 改、
-`x` 删、`<Space>` 启停、`r` 重求值、`c` 清空。表达式由 **core** 持有（`snapshot().watches`），
+`x` 删、`t` 启停、`r` 重求值、`c` 清空。表达式由 **core** 持有（`snapshot().watches`），
 每次 `stopped` 按当前帧自动求值，`continued`/`exited` 清结果——UI 关掉也不会丢，AI 也能读。
 
 断点编辑：面板的 `断点` section 里 `e` 打开表单（条件 / 命中次数 / 日志点一次填完，值回填自现有断点，
-清空即删除该字段），`x` 删除、`<Space>` 或 `<CR>` 启停。表单有字段历史，输入框挂了 LSP 补全。
+清空即删除该字段），`x` 删除、`t` 或 `<CR>` 启停。表单有字段历史，输入框挂了 LSP 补全。
 异常断点：`:DapCoreUI exceptions`（`require("dap-ui").exceptions()`）打开同一个表单的多选版本，
 filter 列自 `snapshot().exception_filters`，勾上即 `breakpoint.add_at{filter=…}`。
 

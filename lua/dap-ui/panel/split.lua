@@ -192,7 +192,9 @@ local function attach_keys(name, view)
 			panel.add_watch()
 		end
 	end, "dap-ui: 添加监视")
-	map("<Space>", function()
+	-- 用 t 而不是 <Space>：<Space> 是 leader，面板 buffer 里把它吃掉会让
+	-- <leader>dr 之类的键位在焦点落到面板时失效
+	map("t", function()
 		local row = cur()
 		if not row then
 			return
@@ -221,7 +223,7 @@ local function attach_keys(name, view)
 	end, "dap-ui: 关掉面板")
 	map("g?", function()
 		vim.notify(
-			"<CR>/o 展开 · <Tab> 切 section · e 编辑 · x 删除 · a 加监视 · <Space> 启停\n"
+			"<CR>/o 展开 · <Tab> 切 section · e 编辑 · x 删除 · a 加监视 · t 启停\n"
 				.. "c 清空输出 · d 数据断点 · C 折叠全部 · R 重绘 · q 关闭 · <C-w> 跳窗口",
 			vim.log.levels.INFO
 		)
@@ -286,6 +288,10 @@ function M.open(core, m, o)
 	end
 
 	state.open = true
+	-- 自动打开面板不能把焦点从源码窗口抢走（否则 <leader> 键全被面板局部映射吃掉）
+	if vim.api.nvim_win_is_valid(anchor) then
+		vim.api.nvim_set_current_win(anchor)
+	end
 	if state.listener == nil and m.on_change then
 		-- model 的变更只驱动重绘；数据仍在 model 里
 		m:on_change(redraw)

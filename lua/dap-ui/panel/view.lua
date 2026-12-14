@@ -76,8 +76,13 @@ function View:open()
 	if not self.bufnr or not vim.api.nvim_buf_is_valid(self.bufnr) then
 		self.bufnr = self:_new_buf()
 	end
+	local anchor = vim.api.nvim_get_current_win()
 	vim.cmd("botright vertical " .. self.width .. "new")
 	local winid = vim.api.nvim_get_current_win()
+	-- 打开面板不应改变当前焦点窗口（调用方要聚焦会显式调 View:focus）
+	if vim.api.nvim_win_is_valid(anchor) and anchor ~= winid then
+		vim.api.nvim_set_current_win(anchor)
+	end
 	vim.api.nvim_win_set_buf(winid, self.bufnr)
 	vim.wo[winid].number = false
 	vim.wo[winid].relativenumber = false

@@ -428,7 +428,8 @@ local function keymaps(bufnr)
 			M.add_watch()
 		end
 	end, "dap-ui: 添加监视表达式")
-	map("<Space>", function()
+	-- 面板里不要占 <Space>（它常常是 leader）：用 t 启停
+	map("t", function()
 		local row = view:current_row()
 		if current_section() == "breakpoints" then
 			handle_row(row)
