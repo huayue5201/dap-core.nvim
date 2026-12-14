@@ -29,6 +29,7 @@ local cfg = {
 	stopped = { enabled = true, jump = false },
 	inline = { enabled = true, scope = "loc", max = 20, count = 100 },
 	hover = { enabled = true, on_cursor_hold = false },
+	terminal = { enabled = true, height = 10, auto_close = true, keep_focus = false },
 	statusline = true,
 }
 
@@ -218,6 +219,11 @@ function M.show_watch()
 	return require("dap-ui.panel").show_watch()
 end
 
+--- runInTerminal 的终端窗口（core 只回请求，窗口归 UI）。
+function M.terminal()
+	return require("dap-ui.terminal")
+end
+
 function M.setup(opts)
 	opts = opts or {}
 	if opts.core then
@@ -246,8 +252,22 @@ function M.setup(opts)
 			cfg.hover[k] = v
 		end
 	end
+	if opts.terminal then
+		for k, v in pairs(opts.terminal) do
+			cfg.terminal[k] = v
+		end
+	end
 	vim.api.nvim_set_hl(0, "DapCoreUIInline", { link = "Comment", default = true })
 	signs.setup(cfg.signs)
+
+	-- runInTerminal：装了 UI 终端后 initialize 会声明 supportsRunInTerminalRequest
+	local terminal = require("dap-ui.terminal")
+	terminal.setup({
+		enabled = cfg.terminal.enabled,
+		split = "botright " .. tostring(cfg.terminal.height or 10) .. "split",
+		auto_close = cfg.terminal.auto_close,
+		keep_focus = cfg.terminal.keep_focus,
+	})
 
 	if opts.panel ~= false then
 		panel = require("dap-ui.panel").setup(opts.panel, cfg.core or core)

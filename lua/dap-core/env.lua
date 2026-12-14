@@ -129,6 +129,7 @@ local function default_env()
 end
 
 local current = nil
+local all_overrides = {}
 
 local function merged(overrides)
 	local base = default_env()
@@ -140,15 +141,33 @@ local function merged(overrides)
 	return base
 end
 
+--- 注入/覆盖环境能力。
+---
+--- 关键：**原地更新**，不是换一张新表。会话在创建时就把 env 表存了自己身上，
+--- 换表会让"后装的能力"（典型：dap-ui 在 core.setup 之后才装 runInTerminal）
+--- 对已存在的会话不可见，adapter 那边就会收到 supportsRunInTerminalRequest=false。
 ---@param overrides table?
 function M.configure(overrides)
-	current = merged(overrides)
+	for k, v in pairs(overrides or {}) do
+		all_overrides[k] = v
+	end
+	local base = merged(all_overrides)
+	if current == nil then
+		current = base
+		return
+	end
+	for k in pairs(current) do
+		current[k] = nil
+	end
+	for k, v in pairs(base) do
+		current[k] = v
+	end
 end
 
 ---@return table
 function M.get()
 	if not current then
-		current = merged(nil)
+		current = merged(all_overrides)
 	end
 	return current
 end

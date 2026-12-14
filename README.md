@@ -120,6 +120,7 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | --- | --- | --- |
 | 请求超时 | `setup{ request_timeout = 30000 }` / `session:set_command_timeout(cmd, ms)` | 到点回 `request_timeout` 错误并摘掉 pending；`0` = 不超时（`launch`/`attach` 默认如此） |
 | 反向请求 | `session:on_request(fn)` / `env.run_in_terminal` | 处理 `runInTerminal`、`startDebugging` 等；没人处理就明确回失败，而不是让 adapter 挂着 |
+| 集成终端 | `require("dap-ui").terminal()` | `runInTerminal` 落到 nvim 的 terminal 窗口里，debuggee 的 stdout/stderr 看得见；`setup{ terminal = { height, auto_close, keep_focus } }` |
 | 重启 | `core.restart{ arguments?, mode? }` | 默认整轮重启（断开旧 adapter → 用同一 spec 重新 spawn，断点在 store 里自己回来）；`mode="request"` 且 adapter 支持 `restart` 时原地重启 |
 
 `add_at` / `toggle_at` 是 UI 的主路径：调用方给锚点（`{path, line, column}` 等），

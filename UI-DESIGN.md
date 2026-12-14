@@ -190,6 +190,24 @@ core.setup({ env = {
 不提供它时，core 的降级实现是"spawn 但不开窗口"（进程能跑，输出看不见）——
 比让 js-debug / dlv 这类依赖 `runInTerminal` 的 adapter 直接失败要好。
 
+`dap-ui.terminal` 就是上面那段的生产版本（`dap-ui.setup()` 默认装上）：
+
+```lua
+require("dap-ui").setup({ terminal = { height = 10, auto_close = true, keep_focus = false } })
+require("dap-ui").terminal().list()   -- { {job, win, bufnr, title, alive}, ... }
+```
+
+三个 nvim 侧的限制值得单独记下来（都踩过）：
+
+- `jobstart(..., { term = true })` 要求当前 buffer **未修改且为空**：新 split 里通常还是源码 buffer，
+  必须先 `nvim_win_set_buf(win, nvim_create_buf(false, true))`；
+- `jobstart` 的 `env` 只接受「字符串键 + 字符串值」，adapter 给数字/布尔/空表都会 `E475`；
+- `auto_close` 时进程一退出就关窗（`bufhidden=wipe`），想读输出就得先关掉自动关闭。
+
+还有一条 core 侧的配套语义：`env.configure()` 是**原地更新**，因为会话创建时就把 env 表存自己身上了。
+换新表会让"dap-ui 在 core.setup 之后才装 runInTerminal"对已存在会话不可见，
+adapter 那边收到的仍是 `supportsRunInTerminalRequest = false`（debugpy 因此根本不发请求）。
+
 ## 7. 不要做
 
 - 通用 widget 框架（把浮窗抽象成可复用组件）—— 第二次需求就会开始扭曲；
