@@ -151,6 +151,32 @@ check(
 	"exceptions 显示 filter 列表或明确不支持"
 )
 
+-- REPL section：终端风格（无 dap> 提示符），打字回车后结果追加在下面
+vim.api.nvim_feedkeys("R", "x", false)
+check(dv.section() == "repl", "按 R 切到 repl")
+local rbuf = vim.api.nvim_win_get_buf(dv.winid())
+check(vim.bo[rbuf].filetype == "dap-repl", "REPL section 复用 dap-repl buffer", vim.bo[rbuf].filetype)
+vim.api.nvim_feedkeys("i1 + 2", "x", false)
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
+local repl_ok = vim.wait(5000, function()
+	local rl = vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)
+	return rl[1] == "1 + 2" and rl[2] == "3"
+end, 20)
+check(
+	repl_ok,
+	"REPL 回车求值：输入行保留 + 结果追加",
+	table.concat(vim.api.nvim_buf_get_lines(rbuf, 0, -1, false), " | ")
+)
+check(
+	vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)[#vim.api.nvim_buf_get_lines(rbuf, 0, -1, false)] == "",
+	"底部保留新的空输入行"
+)
+local repl_text = table.concat(vim.api.nvim_buf_get_lines(rbuf, 0, -1, false), "\n")
+check(repl_text:find("dap>", 1, true) == nil, "REPL 没有 dap> 提示符")
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-c>", true, false, true), "x", false)
+vim.api.nvim_feedkeys("C", "x", false)
+check(dv.section() == "console", "C 从 repl 切到 console")
+
 -- 会话 section
 vim.api.nvim_feedkeys("K", "x", false)
 check(dv.section() == "sessions", "按 K 切到 sessions")
@@ -175,9 +201,8 @@ end, 50)
 dv.open()
 vim.api.nvim_set_current_win(dv.winid())
 vim.api.nvim_feedkeys("R", "x", false)
-check(dv.section() == "repl", "R 切到 repl")
-local rbuf = vim.api.nvim_win_get_buf(dv.winid())
-check(vim.bo[rbuf].filetype == "dap-repl", "REPL section 复用 dap-repl buffer", vim.bo[rbuf].filetype)
+check(dv.section() == "repl", "关闭后重开 R 切到 repl")
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-c>", true, false, true), "x", false)
 vim.api.nvim_feedkeys("C", "x", false)
 check(dv.section() == "console", "C 从 repl 切到 console")
 check(vim.api.nvim_win_get_buf(dv.winid()) == dv.bufnr(), "切回主 buffer")
