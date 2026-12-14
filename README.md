@@ -233,14 +233,20 @@ require("dap-ui").setup({
 	signs = { enabled = true, load_buffers = false },  -- load_buffers: 给未打开的断点文件也 bufload
 	stopped = { enabled = true, jump = false },        -- jump: 停住时直接跳过去（默认不抢焦点）
 	statusline = true,
+	panel = { width = 60, auto_open = true, jump_to_frame = true },
 })
 vim.opt.statusline:append("%{v:lua.require'dap-ui'.status()}")
 
-require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh
+require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel
 ```
 
 符号：`●` verified、`◐` pending、`✕` rejected、`!` error、`⊘` unsupported、`○` disabled；
 同一行多个断点合成一个 sign 并在行尾显示 `×n`（取最需要注意的状态）。
+
+面板：一个窗口、winbar 切 section（`栈` / `断点`），停止时自动开、不抢焦点。
+`栈` 里是线程 → 栈帧 → 作用域 → 变量，变量按需查询（展开才 `variables`，不预取整棵树）；
+`<CR>`/`o` 展开或选中、`<Tab>` 切 section、`r` 重新求值、`q` 关面板。
+跳帧默认把光标挪到源码窗口但焦点留在面板（`jump_to_frame = false` 可关）。
 
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。
 阶段三：AI 拿到的是同一份 `snapshot()`，它能做的操作正好是 `apply()` 的意图集合——

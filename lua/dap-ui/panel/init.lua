@@ -1,0 +1,263 @@
+-- dap-ui/panel/init.lua
+-- 面板：一个窗口、若干 section（栈 / 断点），winbar 切 section。
+--
+-- 生命周期：
+--   stopped   → 自动开（opts.auto_open）并聚焦 section=stack，但**不抢当前窗口焦点**
+--   继续运行   → 保留窗口，树清空（信息已过期）
+--   会话关闭   → 关窗
+--
+-- 所有状态都在 Model 里（可丢弃的投影），这个文件只做"窗口 + 键位 + 接线"。
+
+local Model = require("dap-ui.panel.model")
+local View = require("dap-ui.panel.view")
+
+local M = {}
+
+local SECTIONS = { "stack", "breakpoints" }
+local TITLES = { stack = "栈", breakpoints = "断点" }
+
+local model, view
+local core_ref
+local cfg = {
+	width = 60,
+	auto_open = true,
+	focus_on_stop = false,
+	jump_to_frame = true,
+}
+
+local section_idx = 1
+
+local function ui_core()
+	return core_ref or require("dap-core")
+end
+
+local function current_section()
+	return SECTIONS[section_idx]
+end
+
+local function redraw()
+	-- 先判 fast event：里面连 nvim_win_is_valid 都不许调
+	if vim.in_fast_event() then
+		vim.schedule(redraw)
+		return
+	end
+	if not model or not view:is_open() then
+		return
+	end
+	local ok, snap = pcall(ui_core().snapshot)
+	if not ok then
+		return
+	end
+	model:sync_threads(snap)
+	view:render(model, snap)
+end
+
+--- winbar：当前 section 高亮，其余可点。
+function M.click(idx)
+	section_idx = idx
+	model:set_section(current_section())
+	redraw()
+end
+
+local function build_winbar()
+	local parts = {}
+	for i, name in ipairs(SECTIONS) do
+		local hl = (i == section_idx) and "%#DapCoreWinbarActive#" or "%#DapCoreWinbar#"
+		table.insert(parts, string.format("%s%%%d@v:lua.require'dap-ui.panel'.click@ %s @", hl, i, TITLES[name]))
+	end
+	local phase = ""
+	local ok, snap = pcall(ui_core().snapshot)
+	if ok and snap then
+		local s = snap.sessions and snap.sessions[1]
+		phase = (s and s.phase) and ("  " .. s.phase) or ""
+	end
+	return table.concat(parts) .. "%#DapCoreWinbar#" .. phase .. "%="
+end
+
+local function jump_to(row)
+	if not (row and row.path and row.node and row.node.line) then
+		return
+	end
+	local winid = view.winid
+	for _, w in ipairs(vim.api.nvim_list_wins()) do
+		if w ~= winid then
+			local buf = vim.api.nvim_win_get_buf(w)
+			local name = vim.api.nvim_buf_get_name(buf)
+			if name == row.path then
+				vim.api.nvim_set_current_win(w)
+				pcall(vim.api.nvim_win_set_cursor, w, { row.node.line, 0 })
+				return
+			end
+		end
+	end
+end
+
+local function handle_row(row)
+	if not row then
+		return
+	end
+	if row.kind == "thread" then
+		model:select_thread(row.node.id)
+	elseif row.kind == "frame" then
+		model:select_frame(row.node)
+		if cfg.jump_to_frame then
+			-- 焦点留在面板：跳转只改"另一个窗口"的光标
+			local cur = vim.api.nvim_get_current_win()
+			jump_to(row)
+			pcall(vim.api.nvim_set_current_win, cur)
+		end
+	elseif row.kind == "scope" or row.kind == "var" then
+		if row.expandable then
+			model:toggle(row.id, row.ref)
+		end
+	elseif row.kind == "breakpoint" then
+		ui_core().apply({ type = "breakpoint.toggle", id = row.node.id })
+	end
+end
+
+local function keymaps(bufnr)
+	local function map(lhs, fn, desc)
+		vim.keymap.set("n", lhs, fn, { buffer = bufnr, silent = true, nowait = true, desc = desc })
+	end
+	map("<CR>", function()
+		handle_row(view:current_row())
+	end, "dap-ui: 展开/选中")
+	map("o", function()
+		handle_row(view:current_row())
+	end, "dap-ui: 展开/选中")
+	map("<Tab>", function()
+		M.next_section(1)
+	end, "dap-ui: 下一个 section")
+	map("<S-Tab>", function()
+		M.next_section(-1)
+	end, "dap-ui: 上一个 section")
+	map("r", function()
+		model:refresh_values()
+	end, "dap-ui: 重新求值")
+	map("q", function()
+		M.close()
+	end, "dap-ui: 关闭面板")
+	map("R", function()
+		redraw()
+	end, "dap-ui: 重绘")
+end
+
+function M.next_section(delta)
+	section_idx = ((section_idx - 1 + (delta or 1)) % #SECTIONS) + 1
+	model:set_section(current_section())
+	redraw()
+end
+
+function M.open()
+	if not model then
+		return
+	end
+	view:open()
+	view.winbar = build_winbar
+	keymaps(view.bufnr)
+	model:set_section(current_section())
+	redraw()
+	return view.winid
+end
+
+function M.close()
+	if view then
+		view:close()
+	end
+end
+
+function M.toggle()
+	if view and view:is_open() then
+		M.close()
+	else
+		M.open()
+	end
+end
+
+function M.focus()
+	if not view or not view:is_open() then
+		M.open()
+	end
+	view:focus()
+end
+
+function M.is_open()
+	return view ~= nil and view:is_open()
+end
+
+--- 面板的窗口/缓冲区（测试和外部插件需要按 id 操作，而不是按名字猜）。
+function M.winid()
+	return view and view:is_open() and view.winid or nil
+end
+
+function M.bufnr()
+	return view and view.bufnr or nil
+end
+
+function M.redraw()
+	redraw()
+end
+
+--- 面板的 model（给 hover/测试用，避免重复查询）。
+function M.model()
+	return model
+end
+
+function M.setup(opts, core)
+	opts = opts or {}
+	core_ref = core
+	for k, v in pairs(opts) do
+		cfg[k] = v
+	end
+	model = Model.new(ui_core())
+	view = View.new(cfg)
+
+	model:on_change(function()
+		redraw()
+	end)
+	return M
+end
+
+--- 会话/断点事件 → 面板。由 dap-ui/init.lua 调用。
+---@param event string
+---@param payload table?
+function M.on_event(event, payload)
+	if not model then
+		return
+	end
+	if vim.in_fast_event() then
+		vim.schedule(function()
+			M.on_event(event, payload)
+		end)
+		return
+	end
+	if event == "session.stopped" then
+		model:on_stopped(payload)
+		model:sync_threads(ui_core().snapshot())
+		if cfg.auto_open and not view:is_open() then
+			M.open()
+		else
+			redraw()
+		end
+		if cfg.focus_on_stop and view:is_open() then
+			view:focus()
+		end
+	elseif event == "session.continued" or event == "session.exited" then
+		model:reset({ keep_thread = true })
+		redraw()
+	elseif event == "session.terminated" or event == "session.closed" then
+		model:reset()
+		M.close()
+	elseif event == "session.thread" or event == "session.state" then
+		redraw()
+	elseif event == "breakpoint.*" then
+		if view:is_open() and current_section() == "breakpoints" then
+			redraw()
+		end
+	end
+end
+
+M.SECTIONS = SECTIONS
+M.TITLES = TITLES
+
+return M

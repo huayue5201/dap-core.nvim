@@ -104,6 +104,8 @@ for _, spec in ipairs({
 	"spec_p1",
 	"spec_p2",
 	"spec_ui_render",
+	"spec_ui_tree",
+	"spec_ui_model",
 	"spec_ui_boundary",
 	"spec_multi",
 }) do

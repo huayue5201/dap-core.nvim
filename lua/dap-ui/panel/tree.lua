@@ -1,0 +1,242 @@
+-- dap-ui/panel/tree.lua
+-- 面板的纯函数层：view-model → 一行行文本。
+--
+-- 仍然是"没有 vim 的表"：树怎么展开是数据（expanded 集合），怎么画是这里。
+-- 这样折叠/展开的行为可以快照测试，而不用真的开窗口。
+
+local M = {}
+
+local function basename(path)
+	return (path or ""):match("([^/\\]+)$") or path or ""
+end
+
+---@param t table thread
+function M.label_thread(t)
+	local name = t.name or t.id
+	if name == nil then
+		return "?"
+	end
+	if tonumber(name) then
+		return "线程 " .. tostring(name)
+	end
+	return tostring(name)
+end
+
+---@param f table stack frame
+function M.label_frame(f)
+	local where = ""
+	local src = f.source or {}
+	local path = src.path or src.name
+	if path then
+		where = basename(path) .. ":" .. tostring(f.line or "?")
+	end
+	if f.name and f.name ~= "" then
+		return f.name .. "  " .. where
+	end
+	return where ~= "" and where or ("frame " .. tostring(f.id))
+end
+
+---@param s table scope
+function M.label_scope(s)
+	local name = s.name or "scope"
+	if s.presentationHint == "arguments" then
+		name = name .. " (args)"
+	end
+	return name
+end
+
+---@param v table variable
+function M.label_variable(v)
+	local name = v.name or "?"
+	local val = v.value
+	if val == nil then
+		return name
+	elseif val == "" then
+		return name .. " = ''"
+	end
+	return name .. " = " .. tostring(val)
+end
+
+local function frame_of_path(f)
+	local src = f.source or {}
+	return src.path or src.name or "?"
+end
+
+--- 把 view-model 摊平成可见行。
+---@param st table {
+---   threads: table[], frames: table[]?, scopes: table[]?,
+---   vars: table<string, table[]|table>, expanded: table<string, boolean>,
+---   selected_thread: integer?, selected_frame: integer?,
+---   loading: table<string, boolean>, errors: table<string, string>,
+---   breakpoints: table[]? }
+---@return table[] rows { id, kind, depth, text, hl, expandable, expanded, selected, ref, node }
+function M.rows(st)
+	local rows = {}
+
+	local function push(row)
+		table.insert(rows, row)
+	end
+
+	local function expandable(node_id)
+		return st.expanded and st.expanded[node_id] == true
+	end
+
+	local function vars_rows(ref, depth, parent_id)
+		local vars = st.vars and st.vars[ref]
+		if type(vars) == "table" and vars.error then
+			push({
+				id = parent_id .. ":err",
+				kind = "error",
+				depth = depth,
+				text = "  " .. tostring(vars.error),
+				hl = "DapCoreError",
+			})
+			return
+		end
+		if not vars then
+			push({ id = parent_id .. ":loading", kind = "loading", depth = depth, text = "  …", hl = "DapCoreMuted" })
+			return
+		end
+		for i, v in ipairs(vars) do
+			local node_id = "var:" .. tostring(ref) .. ":" .. i .. ":" .. tostring(v.name)
+			local is_open = expandable(node_id)
+			local can = (v.variablesReference or 0) > 0
+			push({
+				id = node_id,
+				kind = "var",
+				depth = depth,
+				text = M.label_variable(v),
+				hl = can and "DapCoreVariableNamed" or nil,
+				expandable = can,
+				expanded = is_open,
+				ref = v.variablesReference,
+				node = v,
+			})
+			if can and is_open then
+				vars_rows(v.variablesReference, depth + 1, node_id)
+			end
+		end
+	end
+
+	local section = st.section or "stack"
+
+	for _, t in ipairs(section == "stack" and (st.threads or {}) or {}) do
+		local selected = st.selected_thread == t.id
+		push({
+			id = "thread:" .. tostring(t.id),
+			kind = "thread",
+			depth = 0,
+			text = M.label_thread(t),
+			hl = selected and "DapCoreSelected" or "DapCoreThread",
+			selected = selected,
+			node = t,
+		})
+		if selected and st.frames then
+			local frames = st.frames
+			if frames.error then
+				push({
+					id = "frames:err",
+					kind = "error",
+					depth = 1,
+					text = tostring(frames.error),
+					hl = "DapCoreError",
+				})
+			elseif #frames == 0 then
+				push({ id = "frames:empty", kind = "muted", depth = 1, text = "(无栈帧)", hl = "DapCoreMuted" })
+			end
+			for _, f in ipairs(frames) do
+				local fsel = st.selected_frame == f.id
+				push({
+					id = "frame:" .. tostring(f.id),
+					kind = "frame",
+					depth = 1,
+					text = M.label_frame(f),
+					hl = fsel and "DapCoreSelected" or "DapCoreFrame",
+					selected = fsel,
+					node = f,
+					path = frame_of_path(f),
+				})
+				if fsel and st.scopes then
+					for _, s in ipairs(st.scopes) do
+						local ref = s.variablesReference or 0
+						local sid = "scope:" .. tostring(f.id) .. ":" .. tostring(s.name)
+						local is_open = ref > 0 and expandable(sid)
+						push({
+							id = sid,
+							kind = "scope",
+							depth = 2,
+							text = M.label_scope(s),
+							hl = "DapCoreScope",
+							expandable = ref > 0,
+							expanded = is_open,
+							ref = ref,
+							node = s,
+						})
+						if ref > 0 and is_open then
+							vars_rows(ref, 3, sid)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	for _, bp in ipairs(section == "breakpoints" and (st.breakpoints or {}) or {}) do
+		local ok, text = pcall(function()
+			local p = bp.payload or {}
+			local src = p.source or {}
+			local where = src.path and (basename(src.path) .. ":" .. tostring(p.line or "?")) or "?"
+			local flags = {}
+			if bp.enabled == false then
+				table.insert(flags, "disabled")
+			end
+			if p.condition and p.condition ~= "" then
+				table.insert(flags, "if " .. p.condition)
+			end
+			if p.hit_condition and p.hit_condition ~= "" then
+				table.insert(flags, "hit " .. p.hit_condition)
+			end
+			if p.log_message and p.log_message ~= "" then
+				table.insert(flags, "log")
+			end
+			return where .. (#flags > 0 and ("  [" .. table.concat(flags, ", ") .. "]") or "")
+		end)
+		push({
+			id = "bp:" .. tostring(bp.id),
+			kind = "breakpoint",
+			depth = 0,
+			text = ok and text or tostring(bp.kind),
+			hl = bp.enabled == false and "DapCoreMuted" or "DapCoreBreakpointRow",
+			node = bp,
+		})
+	end
+
+	return rows
+end
+
+--- 行前缀：折叠符 + 缩进。draw 层只管怎么贴，不管缩进策略。
+---@param row table
+---@return string
+function M.prefix(row)
+	local indent = string.rep("  ", row.depth or 0)
+	if row.expandable then
+		return indent .. (row.expanded and "▾ " or "▸ ")
+	end
+	if row.kind == "loading" or row.kind == "error" or row.kind == "muted" then
+		return indent
+	end
+	return indent .. "  "
+end
+
+--- 渲染成 buffer 行（text + 每行 hl）。
+---@param st table
+---@return table[] { text:string, hl:string? }
+function M.lines(st)
+	local out = {}
+	for _, row in ipairs(M.rows(st)) do
+		table.insert(out, { text = M.prefix(row) .. row.text, hl = row.hl, row = row })
+	end
+	return out
+end
+
+return M

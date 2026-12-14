@@ -24,6 +24,7 @@ local cfg = {
 	statusline = true,
 }
 
+local panel = nil
 local enabled = false
 local handles = {}
 local augroup = nil
@@ -41,6 +42,11 @@ local function schedule(fn)
 	else
 		fn()
 	end
+end
+
+--- 面板访问（不存在时返回 nil）。
+function M.panel()
+	return panel
 end
 
 --- 重绘（合并同一轮事件里的多次请求）。
@@ -82,8 +88,11 @@ local function subscribe()
 	end
 
 	-- 断点任何变化都重绘 sign：新增/删除/改状态/换行
-	on("breakpoint.*", function()
+	on("breakpoint.*", function(payload)
 		M.refresh()
+		if panel then
+			panel.on_event("breakpoint.*", payload)
+		end
 	end)
 	on("sync.*", function()
 		M.refresh()
@@ -93,20 +102,30 @@ local function subscribe()
 		if cfg.stopped.enabled then
 			stopped.on_stopped(c, payload, cfg.stopped)
 		end
+		if panel then
+			panel.on_event("session.stopped", payload)
+		end
 	end)
-	on("session.continued", function()
-		stopped.clear()
-	end)
-	on("session.terminated", function()
-		stopped.clear()
-	end)
-	on("session.exited", function()
-		stopped.clear()
-	end)
-	on("session.closed", function()
-		stopped.clear()
-		M.refresh()
-	end)
+	for _, ev in ipairs({
+		"session.continued",
+		"session.exited",
+		"session.terminated",
+		"session.closed",
+		"session.thread",
+		"session.state",
+	}) do
+		on(ev, function(payload)
+			if ev == "session.continued" or ev == "session.exited" then
+				stopped.clear()
+			elseif ev == "session.terminated" or ev == "session.closed" then
+				stopped.clear()
+				M.refresh()
+			end
+			if panel then
+				panel.on_event(ev, payload)
+			end
+		end)
+	end
 end
 
 local function autocmds()
@@ -156,7 +175,7 @@ function M.toggle()
 	return M.enable()
 end
 
----@param opts { core:table?, signs:{enabled:boolean?, load_buffers:boolean?}?, stopped:{enabled:boolean?, jump:boolean?}?, statusline:boolean?, enable:boolean? }
+---@param opts { core:table?, signs:{enabled:boolean?, load_buffers:boolean?}?, stopped:{enabled:boolean?, jump:boolean?}?, panel:{width:integer?, auto_open:boolean?, focus_on_stop:boolean?, jump_to_frame:boolean?}|false, statusline:boolean?, enable:boolean? }
 function M.setup(opts)
 	opts = opts or {}
 	if opts.core then
@@ -177,6 +196,10 @@ function M.setup(opts)
 	end
 	signs.setup(cfg.signs)
 
+	if opts.panel ~= false then
+		panel = require("dap-ui.panel").setup(opts.panel, cfg.core or core)
+	end
+
 	if opts.enable ~= false then
 		M.enable()
 	end
@@ -195,15 +218,27 @@ function M.commands()
 			M.toggle()
 		elseif sub == "refresh" then
 			M.refresh()
+		elseif sub == "open" then
+			if panel then
+				panel.open()
+			end
+		elseif sub == "close" then
+			if panel then
+				panel.close()
+			end
+		elseif sub == "panel" then
+			if panel then
+				panel.toggle()
+			end
 		else
 			vim.notify("dap-ui: unknown subcommand " .. sub, vim.log.levels.WARN)
 		end
 	end, {
 		nargs = "?",
 		complete = function()
-			return { "enable", "disable", "toggle", "refresh" }
+			return { "enable", "disable", "toggle", "refresh", "open", "close", "panel" }
 		end,
-		desc = "dap-ui: enable/disable breakpoint signs and stopped highlight",
+		desc = "dap-ui: toggle/refresh/open the debug panel",
 	})
 end
 
