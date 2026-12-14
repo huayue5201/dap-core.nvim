@@ -12,6 +12,7 @@ local signs = require("dap-ui.signs")
 local stopped = require("dap-ui.stopped")
 local inline = require("dap-ui.inline")
 local hover = require("dap-ui.hover")
+local util = require("dap-ui.util")
 
 local M = {}
 
