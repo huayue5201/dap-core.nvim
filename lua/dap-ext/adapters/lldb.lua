@@ -90,6 +90,95 @@ local function dirname(path)
 	return path and path:match("^(.*)/[^/]+$")
 end
 
+local function is_executable_file(path)
+	local st
+	if vim and vim.uv and vim.uv.fs_stat then
+		st = vim.uv.fs_stat(path)
+	elseif vim and vim.loop and vim.loop.fs_stat then
+		st = vim.loop.fs_stat(path)
+	end
+	if not st or st.type ~= "file" or type(st.mode) ~= "number" then
+		return false
+	end
+	-- 0o111：任意一个执行位
+	return st.mode % 8 == 1 or st.mode % 2 == 1 or math.floor(st.mode / 8) % 2 == 1 or math.floor(st.mode / 64) % 2 == 1
+end
+
+--- workspace 根目录下的成员 crate 里找可执行目标（lib crate 里按调试时也能落到真正的 bin 上）。
+local function find_workspace_binary(root, root_text)
+	if type(root_text) ~= "string" then
+		return nil
+	end
+	local direct = find_built_binary(root, cargo_targets(root_text))
+	if direct then
+		return direct
+	end
+	local list = root_text:match("members%s*=%s*%[(.-)%]")
+	if list then
+		for pattern in list:gmatch('"([^"]+)"') do
+			local dirs = {}
+			if pattern:find("%*") and vim and vim.fn and vim.fn.glob then
+				dirs = vim.fn.glob(root .. "/" .. pattern, false, true)
+			else
+				dirs = { root .. "/" .. pattern }
+			end
+			for _, dir in ipairs(dirs) do
+				local text = read_file(dir .. "/Cargo.toml")
+				if text then
+					local targets = cargo_targets(text)
+					-- 没有显式 [[bin]] / default-run 的 crate：src/main.rs 存在时 package 名就是 bin 名
+					if is_file(dir .. "/src/main.rs") then
+						local pkg = text:match('%[package%][^%[]-name%s*=%s*"([^"]+)"')
+						if pkg then
+							local seen = false
+							for _, t in ipairs(targets) do
+								if t == pkg then
+									seen = true
+									break
+								end
+							end
+							if not seen then
+								table.insert(targets, pkg)
+							end
+						end
+					end
+					local found = find_built_binary(root, targets)
+					if found then
+						return found
+					end
+				end
+			end
+		end
+	end
+	-- 最后兜底：target/debug 下最新的可执行文件（workspace 成员没写 members 或路径推算失败时）
+	local debug_dir = root .. "/target/debug"
+	local uv = vim and (vim.uv or vim.loop)
+	if uv and uv.fs_scandir then
+		local handle = uv.fs_scandir(debug_dir)
+		if handle then
+			local best, best_mtime = nil, -1
+			while true do
+				local name, typ = uv.fs_scandir_next(handle)
+				if not name then
+					break
+				end
+				local path = debug_dir .. "/" .. name
+				if is_executable_file(path) then
+					local st = uv.fs_stat(path)
+					local mtime = st and st.mtime and (st.mtime.sec or 0) or 0
+					if mtime > best_mtime then
+						best, best_mtime = path, mtime
+					end
+				end
+			end
+			if best then
+				return best
+			end
+		end
+	end
+	return nil
+end
+
 local function resolve_cargo_program(config)
 	local program = config.program
 	if type(program) == "string" and is_file(program) then
@@ -128,10 +217,10 @@ local function resolve_cargo_program(config)
 			dir = parent
 		end
 	end
-	-- 2) 回退：项目根 Cargo.toml（单包项目，或根包）
+	-- 2) 回退：项目根 Cargo.toml（单包项目，或 workspace 根：遍历 members 找 bin）
 	local root_text = read_file(root .. "/Cargo.toml")
 	if root_text then
-		local found = find_built_binary(root, cargo_targets(root_text))
+		local found = find_workspace_binary(root, root_text)
 		if found then
 			config.program = found
 			return config
