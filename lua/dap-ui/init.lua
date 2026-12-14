@@ -1,0 +1,210 @@
+-- dap-ui/init.lua
+-- dap-core 的第一个消费者：断点 sign、停住行高亮、状态栏片段。
+--
+-- 纪律（与 DESIGN.md 的真值唯一一致）：
+--   * 这里只读 core.snapshot()、只订阅 core 事件、只调 core.query；
+--   * 不 require 任何 dap-core 内部模块（tests/spec_ui_boundary.lua 会检查）；
+--   * UI 自己的状态只有"贴过哪些 buffer / 哪个 extmark"，随时可丢、可从 snapshot 重建。
+
+local core = require("dap-core")
+local render = require("dap-ui.render")
+local signs = require("dap-ui.signs")
+local stopped = require("dap-ui.stopped")
+
+local M = {}
+
+M.render = render
+M.signs = signs
+M.stopped = stopped
+
+local cfg = {
+	core = nil,
+	signs = { enabled = true, load_buffers = false },
+	stopped = { enabled = true, jump = false },
+	statusline = true,
+}
+
+local enabled = false
+local handles = {}
+local augroup = nil
+local pending = false
+
+M.cfg = cfg
+
+local function ui_core()
+	return cfg.core or core
+end
+
+local function schedule(fn)
+	if vim.in_fast_event() then
+		vim.schedule(fn)
+	else
+		fn()
+	end
+end
+
+--- 重绘（合并同一轮事件里的多次请求）。
+function M.refresh()
+	if not enabled or pending then
+		return
+	end
+	pending = true
+	schedule(function()
+		pending = false
+		if not enabled then
+			return
+		end
+		if cfg.signs.enabled then
+			local ok, snap = pcall(ui_core().snapshot)
+			if ok and snap and snap.breakpoints then
+				signs.apply(snap.breakpoints.list)
+			end
+		end
+	end)
+end
+
+--- 状态栏片段（用户把它塞进 statusline 即可，UI 不接管状态栏）。
+function M.status()
+	if not cfg.statusline then
+		return ""
+	end
+	local ok, snap = pcall(ui_core().snapshot)
+	if not ok or not snap then
+		return ""
+	end
+	return render.status_text(snap)
+end
+
+local function subscribe()
+	local c = ui_core()
+	local function on(name, fn)
+		table.insert(handles, c.on(name, fn))
+	end
+
+	-- 断点任何变化都重绘 sign：新增/删除/改状态/换行
+	on("breakpoint.*", function()
+		M.refresh()
+	end)
+	on("sync.*", function()
+		M.refresh()
+	end)
+
+	on("session.stopped", function(payload)
+		if cfg.stopped.enabled then
+			stopped.on_stopped(c, payload, cfg.stopped)
+		end
+	end)
+	on("session.continued", function()
+		stopped.clear()
+	end)
+	on("session.terminated", function()
+		stopped.clear()
+	end)
+	on("session.exited", function()
+		stopped.clear()
+	end)
+	on("session.closed", function()
+		stopped.clear()
+		M.refresh()
+	end)
+end
+
+local function autocmds()
+	augroup = vim.api.nvim_create_augroup("DapCoreUI", { clear = true })
+	-- 打开新文件后把该文件的断点补上（默认不为断点主动 bufload）
+	vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWritePost" }, {
+		group = augroup,
+		callback = function()
+			M.refresh()
+		end,
+	})
+end
+
+function M.enable()
+	if enabled then
+		return true
+	end
+	enabled = true
+	subscribe()
+	autocmds()
+	M.refresh()
+	return true
+end
+
+function M.disable()
+	if not enabled then
+		return true
+	end
+	enabled = false
+	for _, h in ipairs(handles) do
+		pcall(h.off)
+	end
+	handles = {}
+	if augroup then
+		pcall(vim.api.nvim_del_augroup_by_id, augroup)
+		augroup = nil
+	end
+	signs.clear()
+	stopped.clear()
+	return true
+end
+
+function M.toggle()
+	if enabled then
+		return M.disable()
+	end
+	return M.enable()
+end
+
+---@param opts { core:table?, signs:{enabled:boolean?, load_buffers:boolean?}?, stopped:{enabled:boolean?, jump:boolean?}?, statusline:boolean?, enable:boolean? }
+function M.setup(opts)
+	opts = opts or {}
+	if opts.core then
+		cfg.core = opts.core
+	end
+	if opts.signs then
+		for k, v in pairs(opts.signs) do
+			cfg.signs[k] = v
+		end
+	end
+	if opts.stopped then
+		for k, v in pairs(opts.stopped) do
+			cfg.stopped[k] = v
+		end
+	end
+	if opts.statusline ~= nil then
+		cfg.statusline = opts.statusline
+	end
+	signs.setup(cfg.signs)
+
+	if opts.enable ~= false then
+		M.enable()
+	end
+	return M
+end
+
+--- 注册命令，方便手动开关（不在 setup 里自动建，避免和用户命令撞名）。
+function M.commands()
+	vim.api.nvim_create_user_command("DapCoreUI", function(args)
+		local sub = args.args ~= "" and args.args or "toggle"
+		if sub == "enable" then
+			M.enable()
+		elseif sub == "disable" then
+			M.disable()
+		elseif sub == "toggle" then
+			M.toggle()
+		elseif sub == "refresh" then
+			M.refresh()
+		else
+			vim.notify("dap-ui: unknown subcommand " .. sub, vim.log.levels.WARN)
+		end
+	end, {
+		nargs = "?",
+		complete = function()
+			return { "enable", "disable", "toggle", "refresh" }
+		end,
+		desc = "dap-ui: enable/disable breakpoint signs and stopped highlight",
+	})
+end
+
+return M

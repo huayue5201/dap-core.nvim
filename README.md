@@ -215,12 +215,33 @@ end)
 | output 分类（`category`）/ progress 事件 | 可用 |
 | 断点落盘（描述符 `persist` 白名单） | 可用 |
 | 多会话并发（每会话断点状态 `bp.sessions`，聚合看 `bp.status`） | 可用 |
-| 测试 | 145 单测（`luajit tests/run.lua`）+ debugpy 端到端（`integration_debugpy` / `integration_restart` / `integration_launch` / `integration_exception` / `integration_multi`） |
-| UI（sign / virtual text / 列表） | 未做，属阶段二 |
+| 测试 | 157 单测（`luajit tests/run.lua`）+ debugpy 端到端（`integration_debugpy` / `integration_restart` / `integration_launch` / `integration_exception` / `integration_multi` / `integration_child` / `integration_ui`） |
+| `dap-ui`：断点 sign + 停住行高亮 + 状态栏（第一刀） | 可用 |
+| `dap-ui`：面板（threads / stack / variables / watch / repl）、hover、inline values | 未做 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
 | `gotoTargets` 的实际跳转动作 | 属 UI，core 只给数据 |
 
-阶段二计划：`dap-ui` 作为兄弟插件，只读 `snapshot()`、只 `apply()`。
+阶段二：`dap-ui` 与 core 同仓、独立命名空间（`lua/dap-ui/`），只读 `snapshot()`、只 `apply()`；
+`tests/spec_ui_boundary.lua` 守着这条边界（UI 只能 require `dap-core` / `dap-core.env` / `dap-core.util`），
+所以将来真要拆成独立插件，只是移动目录 + 改 require 前缀。
+
+### dap-ui
+
+```lua
+require("dap-core").setup({})
+require("dap-ui").setup({
+	signs = { enabled = true, load_buffers = false },  -- load_buffers: 给未打开的断点文件也 bufload
+	stopped = { enabled = true, jump = false },        -- jump: 停住时直接跳过去（默认不抢焦点）
+	statusline = true,
+})
+vim.opt.statusline:append("%{v:lua.require'dap-ui'.status()}")
+
+require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh
+```
+
+符号：`●` verified、`◐` pending、`✕` rejected、`!` error、`⊘` unsupported、`○` disabled；
+同一行多个断点合成一个 sign 并在行尾显示 `×n`（取最需要注意的状态）。
+
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。
 阶段三：AI 拿到的是同一份 `snapshot()`，它能做的操作正好是 `apply()` 的意图集合——
 没有"让 AI 直接改状态"这种后门。

@@ -103,6 +103,8 @@ for _, spec in ipairs({
 	"spec_config",
 	"spec_p1",
 	"spec_p2",
+	"spec_ui_render",
+	"spec_ui_boundary",
 	"spec_multi",
 }) do
 	print("# " .. spec)

@@ -15,7 +15,15 @@ end
 local function default_env()
 	return {
 		notify = function(msg, level)
-			vim.notify(tostring(msg), level or vim.log.levels.INFO, { title = "dap-core" })
+			-- 事件可能来自 socket 回调（fast event context），此时 vim.notify 会报 E5560
+			local function show()
+				vim.notify(tostring(msg), level or vim.log.levels.INFO, { title = "dap-core" })
+			end
+			if vim.in_fast_event() then
+				vim.schedule(show)
+			else
+				show()
+			end
 		end,
 		schedule = function(fn)
 			vim.schedule(fn)

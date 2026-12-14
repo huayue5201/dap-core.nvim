@@ -196,11 +196,20 @@ core.setup({ env = {
 
 1. ~~core：`from_anchor` / `matches` / `toggle_at` / `resolve`~~（已完成）
 2. ~~core：`snapshot().sessions` 结构~~（已完成，单会话限制见 §8）
-3. `render/` 纯函数 + 快照测试（无 nvim 依赖）
-4. signs（含行漂移对账）
-5. stopped 面板（stack + variables 两栏起步）
-6. breakpoints 列表面板 + toggle
-7. 之后才是线程 / 输出 / REPL / AI 视图
+3. ~~`render/` 纯函数 + 快照测试（无 nvim 依赖）~~（已完成：`lua/dap-ui/render.lua` + `tests/spec_ui_render.lua`）
+4. ~~signs（extmark sign + 同行合并 + 状态符号）~~（已完成；行漂移对账待做）
+5. ~~停住行高亮（stopped → query stack_trace → extmark）~~（已完成；跳转可选）
+6. stopped 面板（stack + variables 两栏起步）
+7. breakpoints 列表面板 + toggle
+8. 之后才是线程 / 输出 / REPL / hover / inline values / AI 视图
+
+已完成的部分：`lua/dap-ui/{init,render,signs,stopped}.lua`，边界由 `tests/spec_ui_boundary.lua` 守（UI 只许
+require `dap-core` / `dap-core.env` / `dap-core.util`，且不许直接 `session:request`），端到端见
+`tests/integration_ui.lua`。
+
+踩过的坑（写进 core 的教训）：DAP 事件来自 socket 回调，处在 Neovim 的 **fast event context**，
+里面既不能 `vim.notify` 也不能改 buffer。所以 core 的默认 `env.notify` 会自己 schedule，
+UI 的 sign/buffer 操作一律走 `vim.schedule`。
 
 AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply()` 的意图集合。
 没有"让 AI 直接改状态"的后门，也不需要有。
