@@ -6,6 +6,7 @@
 -- 失败就静默降级（adapter 可能不支持 stackTrace 或者线程已经没了）。
 
 local render = require("dap-ui.render")
+local util = require("dap-ui.util")
 
 local M = {}
 
@@ -23,7 +24,7 @@ end
 function M.clear()
 	-- buffer 操作不允许在 fast event context 里做（事件来自 socket 回调）
 	if vim.in_fast_event() then
-		vim.schedule(M.clear)
+		util.schedule(M.clear)
 		return
 	end
 	if not ns or not current then
@@ -52,7 +53,7 @@ end
 function M.show(frame, opts)
 	-- 事件是从 socket 回调里来的（fast event context），里面不能调 vim.fn.*
 	if vim.in_fast_event() then
-		vim.schedule(function()
+		util.schedule(function()
 			M.show(frame, opts)
 		end)
 		return

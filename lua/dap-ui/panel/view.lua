@@ -25,6 +25,8 @@ local HL = {
 	DapCoreWinbar = { bold = true, bg = "#2c323c" },
 	DapCoreWinbarActive = { bold = true, bg = "#3e4452", fg = "#61afef" },
 	DapCoreSectionTitle = { fg = "#abb2bf", bold = true },
+	DapCoreConsole = {},
+	DapCoreEcho = { link = "Comment" },
 }
 
 local function define_hl()

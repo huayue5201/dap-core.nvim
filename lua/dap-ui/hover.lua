@@ -4,6 +4,8 @@
 -- 纪律：只在 stopped 时工作；不缓存结果；失败只在浮窗里显示错误，不打扰用户。
 -- 纯函数部分（M.expression_from / M.lines）不碰窗口，可直接单测。
 
+local util = require("dap-ui.util")
+
 local M = {}
 
 --- 一行文本里，光标列所在的"词"（用 vim 的 keyword 规则，不依赖 treesitter）。
@@ -127,7 +129,7 @@ function M.hover(opts)
 		return false
 	end
 	if vim.in_fast_event() then
-		vim.schedule(function()
+		util.schedule(function()
 			M.hover(opts)
 		end)
 		return true

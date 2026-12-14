@@ -239,7 +239,7 @@ require("dap-ui").setup({
 })
 vim.opt.statusline:append("%{v:lua.require'dap-ui'.status()}")
 
-require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel|hover
+require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|close|panel|hover|repl
 ```
 
 符号：`●` verified、`◐` pending、`✕` rejected、`!` error、`⊘` unsupported、`○` disabled；
@@ -248,10 +248,15 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 面板：一个窗口、winbar 切 section（`栈` / `断点`），停止时自动开、不抢焦点。
 `栈` 里是线程 → 栈帧 → 作用域 → 变量，变量按需查询（展开才 `variables`，不预取整棵树）；
 `<CR>`/`o` 展开或选中、`<Tab>` 切 section、`r` 重新求值、`q` 关面板。
+面板 section：`栈` / `断点` / `输出`，`<Tab>`/`<S-Tab>` 或点 winbar 切换。
 跳帧默认把光标挪到源码窗口但焦点留在面板（`jump_to_frame = false` 可关）。
 
 行内值：停住时取当前帧的 `Locals` 作用域，把变量贴到它在这个 buffer 里第一次出现的行
 （找不到就贴停住行），resume 即清空。不预取、不缓存，只查一次。
+
+输出：面板第三个 section（`输出`）收 `session.output` + adapter 的吞输出（stdout/stderr 按 category 染色）。
+`e` 或 `:DapCoreUI repl` 输入表达式（`context="repl"`，用当前选中帧求值），`c` 清空。
+程序化调用：`require("dap-ui").repl("a + b")`。
 
 悬停求值：`:DapCoreUI hover`（或 `require("dap-ui").hover()`）把光标下的词/可视选区
 交给 `evaluate`，结果进浮窗；`hover.on_cursor_hold = true` 可绑到 CursorHold。

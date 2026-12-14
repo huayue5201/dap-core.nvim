@@ -6,6 +6,8 @@
 --
 -- 纯函数部分（M.format_var / M.placements）不碰 vim，可在 luajit 里单测。
 
+local util = require("dap-ui.util")
+
 local M = {}
 
 local NS_NAME = "dap-ui-inline"
@@ -109,7 +111,7 @@ end
 
 function M.clear()
 	if vim.in_fast_event() then
-		vim.schedule(M.clear)
+		util.schedule(M.clear)
 		return
 	end
 	if not ns then
@@ -139,7 +141,7 @@ end
 local function apply(core, frame, opts)
 	-- 回调从 socket 来（fast event context），vim.fn.* / buffer 操作都要回主循环
 	if vim.in_fast_event() then
-		vim.schedule(function()
+		util.schedule(function()
 			apply(core, frame, opts)
 		end)
 		return

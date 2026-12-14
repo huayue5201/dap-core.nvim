@@ -10,11 +10,12 @@
 
 local Model = require("dap-ui.panel.model")
 local View = require("dap-ui.panel.view")
+local util = require("dap-ui.util")
 
 local M = {}
 
-local SECTIONS = { "stack", "breakpoints" }
-local TITLES = { stack = "栈", breakpoints = "断点" }
+local SECTIONS = { "stack", "breakpoints", "console" }
+local TITLES = { stack = "栈", breakpoints = "断点", console = "输出" }
 
 local model, view
 local core_ref
@@ -38,7 +39,7 @@ end
 local function redraw()
 	-- 先判 fast event：里面连 nvim_win_is_valid 都不许调
 	if vim.in_fast_event() then
-		vim.schedule(redraw)
+		util.schedule(redraw)
 		return
 	end
 	if not model or not view:is_open() then
@@ -140,6 +141,14 @@ local function keymaps(bufnr)
 	map("R", function()
 		redraw()
 	end, "dap-ui: 重绘")
+	map("e", function()
+		M.prompt_repl()
+	end, "dap-ui: 输入表达式（REPL）")
+	map("c", function()
+		if current_section() == "console" then
+			model:console_clear()
+		end
+	end, "dap-ui: 清空输出")
 end
 
 function M.next_section(delta)
@@ -203,6 +212,55 @@ function M.model()
 	return model
 end
 
+--- 切到输出 section。
+function M.show_console()
+	for i, name in ipairs(SECTIONS) do
+		if name == "console" then
+			M.click(i)
+			return
+		end
+	end
+end
+
+--- REPL：把表达式交给 adapter 的 evaluate（context=repl），结果进输出 section。
+--- 只在 stopped 时可用（evaluate 需要一个 frame，没有 frame 时 adapter 会报错）。
+---@param expr string?
+---@return boolean
+function M.repl(expr)
+	if not model then
+		return false
+	end
+	expr = (expr or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if expr == "" then
+		return false
+	end
+	if model.section ~= "console" then
+		M.show_console()
+	end
+	model:console_append("> " .. expr, "echo")
+	local frame = model.selected_frame
+	ui_core().query("evaluate", { expression = expr, frame_id = frame, context = "repl" }, function(err, body)
+		if err then
+			model:console_append("✕ " .. tostring(err.message or err), "error")
+		else
+			model:console_append(tostring(body and body.result or "<unavailable>"), "console")
+		end
+	end)
+	return true
+end
+
+--- 弹出输入行（`:DapCoreUI repl` / 面板里按 e）。
+function M.prompt_repl()
+	if vim.in_fast_event() then
+		util.schedule(M.prompt_repl)
+		return
+	end
+	local ok, expr = pcall(vim.fn.input, "dap> ", "", "expression")
+	if ok then
+		M.repl(expr)
+	end
+end
+
 function M.setup(opts, core)
 	opts = opts or {}
 	core_ref = core
@@ -250,6 +308,14 @@ function M.on_event(event, payload)
 		M.close()
 	elseif event == "session.thread" or event == "session.state" then
 		redraw()
+	elseif event == "session.output" then
+		model:console_append(
+			payload and payload.output,
+			payload and payload.category == "stderr" and "error" or "console"
+		)
+		if view:is_open() and current_section() == "console" then
+			redraw()
+		end
 	elseif event == "breakpoint.*" then
 		if view:is_open() and current_section() == "breakpoints" then
 			redraw()

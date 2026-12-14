@@ -100,6 +100,11 @@ local function subscribe()
 			panel.on_event("breakpoint.*", payload)
 		end
 	end)
+	on("session.output", function(payload)
+		if panel then
+			panel.on_event("session.output", payload)
+		end
+	end)
 	on("sync.*", function()
 		M.refresh()
 	end)
@@ -242,6 +247,14 @@ function M.hover(expression)
 	return hover.hover({ core = ui_core(), expression = expression, enabled = cfg.hover.enabled })
 end
 
+--- REPL：求值一个表达式并把结果放进面板的输出 section。
+function M.repl(expr)
+	if panel then
+		return panel.repl(expr)
+	end
+	return false
+end
+
 --- 注册命令，方便手动开关（不在 setup 里自动建，避免和用户命令撞名）。
 function M.commands()
 	vim.api.nvim_create_user_command("DapCoreUI", function(args)
@@ -268,13 +281,17 @@ function M.commands()
 			end
 		elseif sub == "hover" then
 			M.hover()
+		elseif sub == "repl" then
+			if panel then
+				panel.prompt_repl()
+			end
 		else
 			vim.notify("dap-ui: unknown subcommand " .. sub, vim.log.levels.WARN)
 		end
 	end, {
 		nargs = "?",
 		complete = function()
-			return { "enable", "disable", "toggle", "refresh", "open", "close", "panel", "hover" }
+			return { "enable", "disable", "toggle", "refresh", "open", "close", "panel", "hover", "repl" }
 		end,
 		desc = "dap-ui: toggle/refresh/open the debug panel",
 	})

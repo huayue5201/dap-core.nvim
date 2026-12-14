@@ -25,6 +25,7 @@ function M.new(core)
 		selected_thread = nil,
 		selected_frame = nil,
 		loading = {},
+		console = {},
 		version = 0,
 		_gen = 0,
 		_listeners = {},
@@ -48,6 +49,25 @@ function Model:_changed()
 	for _, fn in ipairs(self._listeners) do
 		pcall(fn, self)
 	end
+end
+
+local CONSOLE_MAX = 500
+
+--- 往 console section 追加一段（多行会拆成多行；超过上限丢最老的）。
+function Model:console_append(text, kind)
+	for _, row in ipairs(Tree.console_rows(text, kind)) do
+		table.insert(self.console, row)
+	end
+	local extra = #self.console - CONSOLE_MAX
+	for _ = 1, extra do
+		table.remove(self.console, 1)
+	end
+	self:_changed()
+end
+
+function Model:console_clear()
+	self.console = {}
+	self:_changed()
 end
 
 --- 会话推进/重置：所有 adapter 派生数据作废。
@@ -238,6 +258,7 @@ function Model:view_state(snap)
 		selected_thread = self.selected_thread,
 		selected_frame = self.selected_frame,
 		breakpoints = snap and snap.breakpoints and snap.breakpoints.list or {},
+		console = self.console,
 		section = self.section,
 		phase = session and session.phase,
 	}

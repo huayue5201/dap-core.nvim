@@ -120,6 +120,19 @@ function M.rows(st)
 
 	local section = st.section or "stack"
 
+	if section == "console" then
+		for i, entry in ipairs(st.console or {}) do
+			push({
+				id = "console:" .. tostring(i),
+				kind = "console",
+				depth = 0,
+				text = entry.text,
+				hl = entry.kind == "error" and "DapCoreError"
+					or (entry.kind == "echo" and "DapCoreEcho" or "DapCoreConsole"),
+			})
+		end
+	end
+
 	for _, t in ipairs(section == "stack" and (st.threads or {}) or {}) do
 		local selected = st.selected_thread == t.id
 		push({
@@ -214,6 +227,33 @@ function M.rows(st)
 	return rows
 end
 
+--- 纯函数：adapter 的一段输出（可能多行）→ console 行。
+---@param text string?
+---@param kind string? error | echo | console
+---@return { text:string, kind:string }[]
+function M.console_rows(text, kind)
+	local src = tostring(text or "")
+	local out = {}
+	local start = 1
+	while true do
+		local nl = src:find("\n", start, true)
+		if not nl then
+			table.insert(out, { text = src:sub(start), kind = kind or "console" })
+			break
+		end
+		table.insert(out, { text = src:sub(start, nl - 1), kind = kind or "console" })
+		start = nl + 1
+	end
+	-- 单个结尾换行不额外产生空行；整体为空时仍留一行，section 才有东西可画
+	if #out > 1 and out[#out].text == "" and src:sub(-1) == "\n" then
+		table.remove(out)
+	end
+	if #out == 0 then
+		table.insert(out, { text = "", kind = kind or "console" })
+	end
+	return out
+end
+
 --- 行前缀：折叠符 + 缩进。draw 层只管怎么贴，不管缩进策略。
 ---@param row table
 ---@return string
@@ -221,6 +261,9 @@ function M.prefix(row)
 	local indent = string.rep("  ", row.depth or 0)
 	if row.expandable then
 		return indent .. (row.expanded and "▾ " or "▸ ")
+	end
+	if row.kind == "console" then
+		return ""
 	end
 	if row.kind == "loading" or row.kind == "error" or row.kind == "muted" then
 		return indent
