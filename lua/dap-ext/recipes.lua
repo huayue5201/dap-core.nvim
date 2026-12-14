@@ -89,6 +89,7 @@ function M.rust(opts)
 		program = opts.program or "${workspaceFolder}/target/debug/${workspaceFolderBasename}",
 		args = opts.args,
 		cwd = opts.cwd or "${workspaceFolder}",
+		sourceLanguages = { "rust" },
 	}
 end
 

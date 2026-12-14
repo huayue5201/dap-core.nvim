@@ -48,6 +48,8 @@ M.LANGUAGES = {
 				request = "launch",
 				program = "${workspaceFolder}/target/debug/${workspaceFolderBasename}",
 				cwd = "${workspaceFolder}",
+				-- lldb-dap 不写这个就会把表达式当 C/C++ 求值，且 Rust 局部变量取不到
+				sourceLanguages = { "rust" },
 			}
 		end,
 	},
