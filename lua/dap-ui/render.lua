@@ -20,6 +20,16 @@ M.SIGN = {
 
 M.DEFAULT_STATUS = "pending"
 
+-- 断点类型 → 颜色（只影响"有位置"的断点共处一行时的区分；符号仍由状态决定，
+-- 所以形状看状态、颜色看类型：source 用状态色，其余类型用自己的颜色）。
+M.KIND_HL = {
+	column = "DapCoreBreakpointKindColumn",
+	["function"] = "DapCoreBreakpointKindFunction",
+	data = "DapCoreBreakpointKindData",
+	instruction = "DapCoreBreakpointKindInstruction",
+	exception = "DapCoreBreakpointKindException",
+}
+
 --- 断点是否可定位到源码行（只有位置型断点才有 sign）。
 ---@param bp table
 ---@return string? path, integer? line, integer? column
@@ -71,9 +81,12 @@ function M.breakpoint_rows(list)
 					rank = spec.rank,
 					ids = {},
 				}
+				row.kinds = {}
+				row.kind = bp.kind or "source"
 				by_key[key] = row
 				table.insert(rows, row)
 			end
+			row.kinds[bp.kind or "source"] = true
 			row.count = row.count + 1
 			table.insert(row.ids, bp.id)
 			if column and (not row.column or column < row.column) then
@@ -84,6 +97,23 @@ function M.breakpoint_rows(list)
 				row.status, row.text, row.hl, row.priority, row.rank =
 					status, spec.text, spec.hl, spec.priority, spec.rank
 			end
+		end
+	end
+
+	for _, row in ipairs(rows) do
+		local only = nil
+		for k in pairs(row.kinds) do
+			if only then
+				only = nil
+				break
+			end
+			only = k
+		end
+		-- 同一行只有一种"非 source"类型时用该类型的颜色；混在一起就退回状态色
+		if only and M.KIND_HL[only] then
+			row.kind = only
+			row.hl = M.KIND_HL[only]
+			row.status_hl = (M.SIGN[row.status] or M.SIGN[M.DEFAULT_STATUS]).hl
 		end
 	end
 

@@ -106,3 +106,35 @@ describe("dap-ui.render", function()
 		assert_eq("… initializing", render.status_text({ sessions = { { phase = "initializing" } } }))
 	end)
 end)
+
+describe("dap-ui.render kind 颜色", function()
+	it("非 source 类型用自己的颜色，符号仍是状态", function()
+		local rows = render.breakpoint_rows({
+			{
+				id = 1,
+				kind = "column",
+				enabled = true,
+				status = "verified",
+				payload = { source = { path = "/tmp/a.py" }, line = 7, column = 3 },
+			},
+		})
+		assert_eq("DapCoreBreakpointKindColumn", rows[1].hl)
+		assert_eq("●", rows[1].text)
+		assert_eq("DapCoreBreakpointVerified", rows[1].status_hl)
+	end)
+
+	it("同行混合类型退回状态色", function()
+		local rows = render.breakpoint_rows({
+			bp(1, "/tmp/a.py", 7, "verified"),
+			{
+				id = 2,
+				kind = "column",
+				enabled = true,
+				status = "verified",
+				payload = { source = { path = "/tmp/a.py" }, line = 7, column = 3 },
+			},
+		})
+		assert_eq("DapCoreBreakpointVerified", rows[1].hl)
+		assert_eq(2, rows[1].count)
+	end)
+end)

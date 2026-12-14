@@ -123,14 +123,19 @@ function M.apply(list)
 		DapCoreBreakpointUnsupported = { fg = "#7f8c8d" },
 		DapCoreBreakpointDisabled = { fg = "#5c6370" },
 		DapCoreBreakpointCount = { fg = "#7f8c8d" },
+		DapCoreBreakpointKindColumn = { fg = "#98c379" },
+		DapCoreBreakpointKindFunction = { fg = "#56b6c2" },
+		DapCoreBreakpointKindData = { fg = "#c678dd" },
+		DapCoreBreakpointKindInstruction = { fg = "#d19a66" },
+		DapCoreBreakpointKindException = { fg = "#e5c07b" },
 	}
 	for group in pairs(hl) do
 		local linked = group == "DapCoreBreakpointVerified" and "DapBreakpoint"
 			or group == "DapCoreBreakpointPending" and "DapBreakpointCondition"
 			or group == "DapCoreBreakpointRejected" and "DapBreakpointRejected"
-		if not linked then
-			vim.api.nvim_set_hl(0, group, defaults[group] or {})
-		elseif vim.fn.hlexists(linked) == 0 then
+		if vim.fn.hlexists(group) > 0 then
+			-- 用户 / 上层 setup 已经定义过，不覆盖
+		elseif not linked or vim.fn.hlexists(linked) == 0 then
 			vim.api.nvim_set_hl(0, group, defaults[group] or {})
 		end
 	end
