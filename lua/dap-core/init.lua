@@ -235,7 +235,7 @@ function M.setup(opts)
 
 	-- 一次性断点（运行到光标）：DAP 没有临时断点，所以命中/任意停住后由 core 回收，
 	-- 否则用户会在列表里看到一个自己没设过的断点，而且下次运行还会停。
-	bus:on("session.stopped", function()
+	local function clear_temporary_breakpoints(flush)
 		local bps = ctx.breakpoints
 		if not bps then
 			return
@@ -249,8 +249,19 @@ function M.setup(opts)
 		for _, bp in ipairs(temps) do
 			bps.store:remove(bp.id)
 		end
-		bps.sync:flush_now()
+		if flush then
+			bps.sync:flush_now()
+		end
+	end
+	bus:on("session.stopped", function()
+		clear_temporary_breakpoints(true)
 	end)
+	-- 没停住就结束（程序跑完了/被终止）：一次性断点同样要回收，否则它会留到下一次会话
+	for _, ev in ipairs({ "session.terminated", "session.exited" }) do
+		bus:on(ev, function()
+			clear_temporary_breakpoints(false)
+		end)
+	end
 
 	-- 变量改了：监视表达式里可能引用了它，重新求值一次
 	bus:on("variable.changed", function(p)
