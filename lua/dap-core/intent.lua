@@ -26,6 +26,7 @@ local REQUIRED = {
 	["session.restart"] = {},
 	["session.request"] = { "command" },
 	["session.launch"] = {},
+	["session.focus"] = { "session_id" },
 	["config.add"] = { "config" },
 	["config.remove"] = { "name" },
 	["config.set_input"] = { "name" },
@@ -61,6 +62,27 @@ local function kind_names(cands)
 		table.insert(out, c.kind)
 	end
 	return out
+end
+
+--- 多会话：intent 可以用 session_id 指定目标，缺省=活跃会话
+local function pick_session(ctx, id)
+	if id == nil then
+		return ctx.session
+	end
+	local s = ctx.sessions and ctx.sessions[id]
+	if not s then
+		return nil,
+			Err.new("unknown_session", "no session with id " .. tostring(id), {
+				sessions = (function()
+					local out = {}
+					for sid in pairs(ctx.sessions or {}) do
+						table.insert(out, sid)
+					end
+					return out
+				end)(),
+			})
+	end
+	return s
 end
 
 ---@param ctx { breakpoints:table, session:table }
@@ -211,15 +233,31 @@ function M.apply(ctx, intent)
 			return nil, err
 		end
 		return { phase = session:phase() }
+	elseif intent.type == "session.focus" then
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		ctx.session = target
+		ctx.bus:emit("session.focus", { session_id = target.id })
+		return { session_id = target.id, phase = target:phase() }
 	elseif intent.type == "session.stop" then
-		session:stop(intent.reason, { terminate_debuggee = intent.terminate_debuggee })
-		return { phase = session:phase() }
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		target:stop(intent.reason, { terminate_debuggee = intent.terminate_debuggee })
+		return { session_id = target.id, phase = target:phase() }
 	elseif intent.type == "session.restart" then
-		local ok, err = session:restart({ arguments = intent.arguments, mode = intent.mode })
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		local ok, err = target:restart({ arguments = intent.arguments, mode = intent.mode })
 		if not ok then
 			return nil, err
 		end
-		return { phase = session:phase() }
+		return { session_id = target.id, phase = target:phase() }
 	elseif intent.type == "session.launch" then
 		-- 三种入口：给整张配置 / 给已注册配置的名字或下标 / 只给 adapter
 		local cfg = intent.config
@@ -247,13 +285,25 @@ function M.apply(ctx, intent)
 		if not spec then
 			return nil, err
 		end
-		local ok, serr = session:start(spec)
+		-- 多会话：活跃会话还活着就再开一个（py + go 同时调），否则复用那个空的
+		local target = ctx.session
+		if not target or not target.start or target:phase() ~= "detached" then
+			if not ctx.new_session then
+				return nil,
+					Err.new("already_started", "session already started", {
+						phase = target and target:phase(),
+					})
+			end
+			target = ctx.new_session()
+		end
+		ctx.session = target
+		local ok, serr = target:start(spec)
 		if not ok then
 			return nil, serr
 		end
 		-- 回填最后一次解析结果：UI/AI 需要知道"实际发了什么"（变量替换后）
-		ctx.bus:emit("session.launching", { spec = spec })
-		return { phase = session:phase(), spec = spec }
+		ctx.bus:emit("session.launching", { spec = spec, session_id = target.id })
+		return { phase = target:phase(), spec = spec, session_id = target.id }
 	elseif intent.type == "config.add" then
 		local res, err = ctx.configs:add(intent.config)
 		if not res then
@@ -276,7 +326,12 @@ function M.apply(ctx, intent)
 		ctx.bus:emit("config.input", { name = intent.name, value = intent.value })
 		return { name = intent.name }
 	elseif intent.type == "session.request" then
-		-- 透传任意 DAP 请求；回调通过 bus 的 session.response.<command> 事件外发
+		local target, perr = pick_session(ctx, intent.session_id)
+		if not target then
+			return nil, perr
+		end
+		session = target
+		-- 透传任意 DAP 请求；回调通过 bus 的 session.response 事件外发
 		local seq, err = session:request(intent.command, intent.arguments or {}, function(e, body)
 			session.bus:emit("session.response", {
 				command = intent.command,

@@ -200,11 +200,9 @@ describe("intent session.launch", function()
 			configurations = opts.configurations,
 			inputs = opts.inputs,
 		})
-		local ctx = {
-			bus = bus,
-			configs = store,
-			adapters = Adapters,
-			session = {
+		local function fake_session()
+			return {
+				id = "s" .. (#started + 1),
 				start = function(_, spec)
 					if opts.start_error then
 						return nil, opts.start_error
@@ -215,7 +213,18 @@ describe("intent session.launch", function()
 				phase = function()
 					return "initializing"
 				end,
+			}
+		end
+		local ctx = {
+			bus = bus,
+			configs = store,
+			adapters = Adapters,
+			session = {
+				phase = function()
+					return "detached"
+				end,
 			},
+			new_session = fake_session,
 			config_context = function()
 				return ctx_base
 			end,

@@ -97,7 +97,8 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `snapshot()` | 纯数据快照，给 UI/AI（`sessions` / `active_session` / `breakpoints` / `kinds`） |
 | `resolve(anchor)` | 光标锚点 → 已有断点 + 可建类型（同步只读，UI 靠它不认识断点类型） |
 | `on(event, fn)` | 订阅，返回 `{ off() }` |
-| `query(name, args, cb)` | 只读异步查询（`stack_trace` / `variables` / `evaluate` / `configurations` …） |
+| `query(name, args, cb)` | 只读异步查询（`stack_trace` / `variables` / `evaluate` / `source` / `modules` / `loaded_sources` / `goto_targets` / `completions` / `exception_info` / `disassemble` / `read_memory` / `breakpoint_locations` / `configurations`）；`args.session_id` 指定会话 |
+| `session(id?)` / `sessions()` | 活跃会话 / 所有登记会话（含已 detached 的"上次会话"） |
 | `launch(target, overrides)` | 按名字 / 下标 / 表启动，做变量替换与 adapter 解析 |
 | `configurations()` | 配置列表（给 UI 做 picker；core 自己从不弹窗） |
 | `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来） |
@@ -106,7 +107,9 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `save_breakpoints(path?)` / `load_breakpoints(path?)` | 断点落盘（`setup{ breakpoint_file = path }` 则自动读、变更自动写） |
 
 意图：`breakpoint.add/add_at/toggle_at/remove/patch/set_enabled/toggle/clear/import`、
-`session.start/launch/stop/restart/request`、`config.add/remove/set_input`。
+`session.start/launch/stop/restart/request/focus`、`config.add/remove/set_input`。
+会话类意图都接受 `session_id`；不传即"活跃会话"。`session.launch` 在活跃会话仍活着时
+会自动新开一个（py + go 可同时调）。
 
 会话层的三条策略（都不属于 DAP 协议，属于"别让调用方永远等下去"）：
 
@@ -211,9 +214,10 @@ end)
 | `setVariable` / `setExpression` / `variables` 分页 | 可用 |
 | output 分类（`category`）/ progress 事件 | 可用 |
 | 断点落盘（描述符 `persist` 白名单） | 可用 |
-| 测试 | 131 单测（`luajit tests/run.lua`）+ debugpy 端到端（`integration_debugpy` / `integration_restart` / `integration_launch` / `integration_exception`） |
+| 多会话并发（每会话断点状态 `bp.sessions`，聚合看 `bp.status`） | 可用 |
+| 测试 | 145 单测（`luajit tests/run.lua`）+ debugpy 端到端（`integration_debugpy` / `integration_restart` / `integration_launch` / `integration_exception` / `integration_multi`） |
 | UI（sign / virtual text / 列表） | 未做，属阶段二 |
-| source/modules、disassemble/readMemory、多会话并发 | 未做（P2） |
+| UI 之外的 P2 收尾（`startDebugging` 子会话、`gotoTargets` 跳转动作） | 未做 |
 
 阶段二计划：`dap-ui` 作为兄弟插件，只读 `snapshot()`、只 `apply()`。
 UI 侧的约束（状态白名单、extmark sign、面板形态、行漂移对账）已固化成 `UI-DESIGN.md`，动手前先读它。

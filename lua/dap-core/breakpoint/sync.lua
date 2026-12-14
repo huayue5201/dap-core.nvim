@@ -28,24 +28,74 @@ function M.new(opts)
 			error(Err.new("invalid_argument", "sync requires " .. k), 2)
 		end
 	end
-	return setmetatable({
+	local self = setmetatable({
 		store = opts.store,
 		registry = opts.registry,
 		bus = opts.bus,
 		env = opts.env or require("dap-core.env").get(),
 		session = opts.session, -- 可后置 attach
+		_sessions = {}, -- 多会话：每个活跃会话各发一遍断点
 		debounce_ms = opts.debounce_ms or 40,
 		_dirty = {},
 		_cancel = nil,
-		_last_sent = {}, -- group_key -> scope_key -> { bp_id, ... }
+		_last_sent = {}, -- group_key -> session_id -> scope_key -> { bp_id, ... }
 		_inflight = false,
 		_pending_cb = nil,
 	}, Sync)
+	if opts.session then
+		table.insert(self._sessions, opts.session)
+	end
+	return self
 end
 
 function Sync:attach(session)
+	if not session then
+		return
+	end
+	if not self._sessions then
+		self._sessions = {}
+	end
+	local found = false
+	for _, s in ipairs(self._sessions) do
+		if s == session then
+			found = true
+		end
+	end
+	if not found then
+		table.insert(self._sessions, session)
+	end
 	self.session = session
 	self:invalidate()
+end
+
+--- 会话关闭/重启时摘掉它（否则会给死会话发请求）
+function Sync:detach(session)
+	for i, s in ipairs(self._sessions or {}) do
+		if s == session then
+			table.remove(self._sessions, i)
+			break
+		end
+	end
+	if self.session == session then
+		self.session = self._sessions[1]
+	end
+end
+
+--- 当前能接受断点的会话：已 initialize 且没断开
+function Sync:sessions_ready()
+	local out = {}
+	for _, s in ipairs(self._sessions or {}) do
+		local ready
+		if s.accepts_breakpoints then
+			ready = s:accepts_breakpoints()
+		elseif s.is_active then
+			ready = s:is_active()
+		end
+		if ready then
+			table.insert(out, s)
+		end
+	end
+	return out
 end
 
 --- 标记某个 kind 所属 group 需要重新同步
@@ -83,9 +133,9 @@ function Sync:_scope_key(scope, bp)
 end
 
 --- 把一个 group 的断点按 scope 分桶（buffer → 按 source path；global → 单桶）
-function Sync:_buckets(group)
+--- caps 是"针对哪个会话"：同一种断点在 A 会话可用、B 会话不可用是正常的
+function Sync:_buckets(group, caps)
 	local buckets = {}
-	local caps = self.session and self.session.caps or nil
 	for _, d in ipairs(group.kinds) do
 		-- capability 不满足的类型不下发（状态由 flush 标记为 unsupported）
 		if self.registry:enabled_for(d.name, caps) then
@@ -121,13 +171,10 @@ function Sync:_buckets(group)
 	return buckets
 end
 
-function Sync:_payload(group, scope_key, entries)
+function Sync:_payload(group, scope_key, entries, caps)
 	-- 组级 payload：请求参数不是"每断点一个元素"的 adapter（如 exception filters）
 	if group.payload_fn then
-		return group.payload_fn(entries, {
-			scope_key = scope_key,
-			caps = self.session and self.session.caps or nil,
-		})
+		return group.payload_fn(entries, { scope_key = scope_key, caps = caps })
 	end
 	local elements = {}
 	for _, e in ipairs(entries) do
@@ -150,46 +197,50 @@ function Sync:_payload(group, scope_key, entries)
 	return { breakpoints = elements }
 end
 
-function Sync:_set_status(entries, status, detail)
+function Sync:_set_status(entries, status, detail, session)
+	local sid = session and session.id or nil
 	for _, e in ipairs(entries) do
-		self.store:set_status(e.bp.id, status, detail)
+		self.store:set_status(e.bp.id, status, detail, { session_id = sid })
 	end
 end
 
---- 发送一个 (group, scope_key) 批次
-function Sync:_send(group, scope_key, entries, cb)
-	local session = self.session
-	local ready = false
-	if session then
-		if session.accepts_breakpoints then
-			ready = session:accepts_breakpoints()
-		else
-			ready = session:is_active()
-		end
-	end
-	if not ready then
-		cb()
-		return
-	end
-	local payload = self:_payload(group, scope_key, entries)
+local function session_key(session)
+	return session and session.id or "default"
+end
+
+--- 发送一个 (group, scope_key) 批次到某个会话
+function Sync:_send(group, scope_key, entries, session, cb)
+	local payload = self:_payload(group, scope_key, entries, session and session.caps or nil)
 	local order = {}
 	for _, e in ipairs(entries) do
 		table.insert(order, e)
 	end
 	self._last_sent[group.key] = self._last_sent[group.key] or {}
+	local sid = session_key(session)
+	self._last_sent[group.key][sid] = self._last_sent[group.key][sid] or {}
 	local ids = {}
 	for i, e in ipairs(order) do
 		ids[i] = e.bp.id
 	end
-	self._last_sent[group.key][scope_key] = ids
+	self._last_sent[group.key][sid][scope_key] = ids
 	if self.bus then
-		self.bus:emit("sync.sent", { group = group.key, scope = scope_key, count = #order })
+		self.bus:emit("sync.sent", {
+			group = group.key,
+			scope = scope_key,
+			count = #order,
+			session_id = session and session.id or nil,
+		})
 	end
 	session:request(group.request, payload, function(err, resp)
 		if err then
-			self:_set_status(order, "error", err)
+			self:_set_status(order, "error", err, session)
 			if self.bus then
-				self.bus:emit("sync.failed", { group = group.key, scope = scope_key, err = err })
+				self.bus:emit("sync.failed", {
+					group = group.key,
+					scope = scope_key,
+					err = err,
+					session_id = session and session.id or nil,
+				})
 			end
 			cb()
 			return
@@ -199,38 +250,55 @@ function Sync:_send(group, scope_key, entries, cb)
 			local el = elements[i]
 			if not el and group.batch then
 				-- 组级反馈没有逐条答案：请求成功即说明这组过滤条件被接受了
-				self.store:set_status(e.bp.id, "verified", nil)
+				self.store:set_status(e.bp.id, "verified", nil, {
+					session_id = session and session.id or nil,
+				})
 			elseif el then
 				if el.id then
 					e.bp.adapter_id = el.id
 				end
 				local status = el.verified and "verified" or "rejected"
-				self.store:set_status(e.bp.id, status, el.message)
+				self.store:set_status(e.bp.id, status, el.message, {
+					session_id = session and session.id or nil,
+					adapter_id = el.id,
+				})
 				if e.kind.decode then
 					e.kind.decode(el, e.bp)
 				end
 			else
 				-- adapter 未返回对应元素：视为未被接受
-				self.store:set_status(e.bp.id, "rejected", "no response element")
+				self.store:set_status(e.bp.id, "rejected", "no response element", {
+					session_id = session and session.id or nil,
+				})
 			end
 		end
 		if self.bus then
-			self.bus:emit("sync.done", { group = group.key, scope = scope_key, count = #order })
+			self.bus:emit("sync.done", {
+				group = group.key,
+				scope = scope_key,
+				count = #order,
+				session_id = session and session.id or nil,
+			})
 		end
 		cb()
 	end)
 end
 
---- 清理 adapter 端残留：store 里已没有的 scope 也要发一次空表
-function Sync:_cleanup(group, active_keys, cb)
+--- 清理某个会话 adapter 端的残留：store 里已没有的 scope 也要发一次空表
+function Sync:_cleanup(group, active_keys, session, cb)
 	local sent = self._last_sent[group.key]
 	if not sent then
 		cb()
 		return
 	end
+	local by_session = sent[session_key(session)]
+	if not by_session then
+		cb()
+		return
+	end
 	local targets = {}
-	for scope_key in pairs(sent) do
-		if not active_keys[scope_key] and #sent[scope_key] > 0 then
+	for scope_key in pairs(by_session) do
+		if not active_keys[scope_key] and #by_session[scope_key] > 0 then
 			table.insert(targets, scope_key)
 		end
 	end
@@ -240,8 +308,8 @@ function Sync:_cleanup(group, active_keys, cb)
 	end
 	local remaining = #targets
 	for _, scope_key in ipairs(targets) do
-		self:_send(group, scope_key, {}, function()
-			self._last_sent[group.key][scope_key] = {}
+		self:_send(group, scope_key, {}, session, function()
+			by_session[scope_key] = {}
 			remaining = remaining - 1
 			if remaining == 0 then
 				cb()
@@ -250,7 +318,7 @@ function Sync:_cleanup(group, active_keys, cb)
 	end
 end
 
---- 同步所有 dirty group。cb 在所有请求结束后调用（含空表清理）。
+--- 同步所有 dirty group 到所有活跃会话。cb 在所有请求结束后调用（含空表清理）。
 function Sync:flush(cb)
 	-- flush 会覆盖本轮所有 dirty group，定时器再来一次只会重复下发
 	if self._cancel then
@@ -266,25 +334,32 @@ function Sync:flush(cb)
 			table.insert(work, g)
 		end
 	end
-	-- 首次 flush 也要处理能力不足的类型
-	for _, g in ipairs(work) do
-		for _, d in ipairs(g.kinds) do
-			if not self.registry:enabled_for(d.name, self.session and self.session.caps or nil) then
-				for _, bp in ipairs(self.store:list(d.name)) do
-					self.store:set_status(bp.id, "unsupported", "adapter lacks " .. tostring(d.capability))
-				end
-			end
-		end
-	end
 
-	if #work == 0 then
+	local sessions = self:sessions_ready()
+	if #work == 0 or #sessions == 0 then
 		if cb then
 			cb()
 		end
 		return
 	end
 
-	local remaining = #work
+	-- 每个会话各自判断能力：A 支持 function 断点、B 不支持，状态按会话记
+	for _, g in ipairs(work) do
+		for _, session in ipairs(sessions) do
+			for _, d in ipairs(g.kinds) do
+				if not self.registry:enabled_for(d.name, session.caps) then
+					for _, bp in ipairs(self.store:list(d.name)) do
+						self.store:set_status(bp.id, "unsupported", "adapter lacks " .. tostring(d.capability), {
+							session_id = session.id,
+						})
+					end
+				end
+			end
+		end
+	end
+
+	local total = #work * #sessions
+	local remaining = total
 	local function done()
 		remaining = remaining - 1
 		if remaining == 0 then
@@ -301,22 +376,24 @@ function Sync:flush(cb)
 		end
 	end
 
-	for _, g in ipairs(work) do
-		local buckets = self:_buckets(g)
-		local keys = util.keys(buckets)
-		if #keys == 0 then
-			self:_cleanup(g, {}, done)
-		else
-			local pending = #keys
-			local active = {}
-			for _, scope_key in ipairs(keys) do
-				active[scope_key] = true
-				self:_send(g, scope_key, buckets[scope_key], function()
-					pending = pending - 1
-					if pending == 0 then
-						self:_cleanup(g, active, done)
-					end
-				end)
+	for _, session in ipairs(sessions) do
+		for _, g in ipairs(work) do
+			local buckets = self:_buckets(g, session.caps)
+			local keys = util.keys(buckets)
+			if #keys == 0 then
+				self:_cleanup(g, {}, session, done)
+			else
+				local pending = #keys
+				local active = {}
+				for _, scope_key in ipairs(keys) do
+					active[scope_key] = true
+					self:_send(g, scope_key, buckets[scope_key], session, function()
+						pending = pending - 1
+						if pending == 0 then
+							self:_cleanup(g, active, session, done)
+						end
+					end)
+				end
 			end
 		end
 	end

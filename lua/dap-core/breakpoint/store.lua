@@ -73,6 +73,7 @@ function Store:add(kind, payload, opts)
 	end
 
 	self._seq = self._seq + 1
+	-- 多会话答复按 session 分开存，聚合值见 _aggregate
 	local bp = {
 		id = opts.id or string.format("%s:%d", kind, self._seq),
 		kind = kind,
@@ -83,6 +84,7 @@ function Store:add(kind, payload, opts)
 		origin = opts.origin, -- { bufnr, line, column } | { source = "ai" } | ...
 		adapter_id = opts.adapter_id,
 		session_id = opts.session_id,
+		sessions = {}, -- session_id -> { status, message, adapter_id }（多会话时各会话自己的答复）
 		created_at = opts.created_at,
 		updated_at = opts.updated_at,
 	}
@@ -195,13 +197,49 @@ function Store:set_enabled(id, enabled)
 	return bp
 end
 
-function Store:set_status(id, status, detail)
+local RANK = { verified = 5, rejected = 4, error = 3, pending = 2, unsupported = 1 }
+
+--- 多会话时每个会话对一个断点有自己的答复（A 会话 verified、B 会话 rejected 完全正常）。
+--- 对外仍给一个聚合后的 bp.status，规则：最好的那个胜出（verified > rejected > error > pending > unsupported）。
+function Store:_aggregate(bp)
+	local best, best_rank = nil, -1
+	local detail
+	for _, st in pairs(bp.sessions or {}) do
+		local r = RANK[st.status] or 0
+		if r > best_rank then
+			best, best_rank, detail = st.status, r, st.message
+		end
+	end
+	if not best then
+		return
+	end
+	if bp.status ~= best or bp.status_detail ~= detail then
+		bp.status = best
+		bp.verified = best == "verified"
+		bp.status_detail = detail
+		self:_bump(bp.kind, "breakpoint.status", bp)
+	end
+end
+
+---@param opts { session_id:string?, adapter_id:string?, message:string? }?
+function Store:set_status(id, status, detail, opts)
 	local bp = self._by_id[id]
 	if not bp then
 		return nil, Err.new("unknown_breakpoint", "no breakpoint with id " .. tostring(id))
 	end
 	if not STATUS[status] then
 		return nil, Err.new("invalid_status", "unknown status: " .. tostring(status))
+	end
+	local session_id = opts and opts.session_id
+	if session_id then
+		bp.sessions = bp.sessions or {}
+		bp.sessions[session_id] = {
+			status = status,
+			message = detail,
+			adapter_id = opts and opts.adapter_id or nil,
+		}
+		self:_aggregate(bp)
+		return bp
 	end
 	-- verified 是 status 的派生布尔（UI 最爱读的字段），保持两者不会互相矛盾
 	local verified = status == "verified"

@@ -47,6 +47,10 @@
 `store` 持有 `{ kind, id, payload, status, enabled, origin }`，UI 的全部显示内容
 都由 `snapshot()` 派生。删除 sign 不等于删除断点；UI 崩溃不影响状态。
 
+多会话时"一份"指**同一个断点对象**：每个会话的答复记在 `bp.sessions[session_id]`，
+对外聚合到 `bp.status`（verified 优先）。"py 会话里有效、go 会话里无效"因此不需要
+两份断点列表来表达 —— 状态是断点的一个维度，不是新的真值。
+
 ### P2 类型是声明式描述符，不是代码分支
 新增一种断点类型 = 加一个 table（约 30 行），不修改 core 任何文件。
 描述符声明：DAP 请求名、位置语义、payload 编解码、需要的 capability、
@@ -172,7 +176,8 @@ core.apply({ type = "session.request", command = "evaluate", arguments = {...} }
 - 不做 keymap 与 command（只提供 intent 名，映射由 UI 层决定）
 - 不做 adapter 安装器、不读 launch.json 文件（只做变量替换、命名配置、传输解析）
 - 不做"自动跳转到停止处"这类用户策略（core 只发 `session.stopped` 事件）
-- 不做多会话并存的复杂调度（阶段一：单会话；`snapshot().sessions` 已是列表，`start` 第二个报 `already_started`）
+- 不做多会话的"复杂调度"（已支持多个并行会话与按会话投递断点；但不做权限、
+  分组、依赖顺序这类调试器编排 —— 那属于 UI 的会话管理）
 
 ### P10 持久化只存意图
 落盘由描述符的 `persist` 白名单决定（`filter` / `line` / `condition` …），

@@ -48,7 +48,8 @@ function M.new(opts)
 		protocol = nil,
 		transport = nil,
 		adapter = nil,
-		threads = {},
+		-- 注意：字段不能叫 threads，否则会遮住 Session:threads 方法
+		threads_by_id = {},
 		-- 最近一次 stopped 的语义快照（UI 只读；resumed 时清空）
 		stopped = nil,
 		_configure_hooks = {},
@@ -186,21 +187,21 @@ function Session:start(spec)
 
 	self:request("initialize", merged, function(ierr, body)
 		if ierr then
-			self.bus:emit("session.error", { stage = "initialize", err = ierr })
+			self:_emit("session.error", { stage = "initialize", err = ierr })
 			self:_shutdown("initialize_failed")
 			return
 		end
 		-- InitializeResponse 的 body 就是 capabilities（部分实现会多包一层）
 		self.caps:merge(body and (body.capabilities or body) or {})
-		self.bus:emit("session.capabilities", { capabilities = self.caps:raw() })
+		self:_emit("session.capabilities", { capabilities = self.caps:raw() })
 		local verb = spec.request == "attach" and "attach" or "launch"
 		self:request(verb, spec.arguments or {}, function(lerr, lbody)
 			if lerr then
-				self.bus:emit("session.error", { stage = verb, err = lerr })
+				self:_emit("session.error", { stage = verb, err = lerr })
 				self:_shutdown(verb .. "_failed")
 				return
 			end
-			self.bus:emit("session." .. verb .. "ed", { body = lbody })
+			self:_emit("session." .. verb .. "ed", { body = lbody })
 		end)
 	end)
 	return self
@@ -228,7 +229,7 @@ function Session:_spawn(spec)
 		if self._gen ~= gen then
 			return
 		end
-		self.bus:emit("session.error", { stage = "transport", err = e })
+		self:_emit("session.error", { stage = "transport", err = e })
 	end
 	if spec.kind == "tcp" then
 		local t = Transport.tcp(spec.host or "127.0.0.1", spec.port, {
@@ -327,7 +328,7 @@ function Session:request(command, args, cb, opts)
 				command = command,
 				timeout_ms = ms,
 			})
-			self.bus:emit("session.error", { stage = "timeout", command = command, err = e })
+			self:_emit("session.error", { stage = "timeout", command = command, err = e })
 			if cb then
 				cb(e)
 			end
@@ -336,13 +337,21 @@ function Session:request(command, args, cb, opts)
 	return seq
 end
 
+--- 所有会话事件都带 session_id：多会话时 UI/AI 靠它区分来源，
+--- 而不用给 25 个 emit 点各加一次字段。
+function Session:_emit(event, payload)
+	payload = payload or {}
+	payload.session_id = self.id
+	self.bus:emit(event, payload)
+end
+
 --- 便捷包装（都属于协议层，不含 UI 语义）
 function Session:threads(cb)
 	return self:request("threads", {}, function(err, body)
 		if body and body.threads then
-			self.threads = {}
+			self.threads_by_id = {}
 			for _, t in ipairs(body.threads) do
-				self.threads[t.id] = t
+				self.threads_by_id[t.id] = t
 			end
 		end
 		if cb then
@@ -383,6 +392,103 @@ function Session:variables(reference, opts, cb)
 	return self:request("variables", args, function(err, body)
 		if cb then
 			cb(err, body and body.variables, body)
+		end
+	end)
+end
+
+--- 源码内容（按 sourceReference 从 adapter 取；没有 reference 时返回 source.path 让调用方自己读）
+function Session:source(args, cb)
+	return self:request("source", {
+		source = args.source,
+		sourceReference = args.source_reference or args.sourceReference,
+	}, cb)
+end
+
+--- 已加载模块列表（supportsModulesRequest）
+function Session:modules(opts, cb)
+	if type(opts) == "function" then
+		cb, opts = opts, nil
+	end
+	opts = opts or {}
+	return self:request("modules", { start = opts.start, count = opts.count }, cb)
+end
+
+--- 已加载源码列表（supportsLoadedSourcesRequest）
+function Session:loaded_sources(cb)
+	return self:request("loadedSources", {}, function(err, body)
+		if cb then
+			cb(err, body and body.sources, body)
+		end
+	end)
+end
+
+--- 跳转目标（supportsGotoTargetsRequest）—— 只取数据，不跳
+function Session:goto_targets(args, cb)
+	return self:request("gotoTargets", {
+		source = args.source,
+		line = args.line,
+		column = args.column,
+	}, cb)
+end
+
+--- 补全（supportsCompletionsRequest）
+function Session:completions(args, cb)
+	return self:request("completions", {
+		text = args.text,
+		column = args.column,
+		line = args.line,
+		frameId = args.frame_id or args.frameId,
+	}, cb)
+end
+
+--- 当前异常的详细信息（supportsExceptionInfoRequest）
+function Session:exception_info(thread_id, cb)
+	return self:request("exceptionInfo", { threadId = thread_id }, cb)
+end
+
+--- 反汇编（supportsDisassembleRequest）
+function Session:disassemble(args, cb)
+	return self:request("disassemble", {
+		memoryReference = args.memory_reference or args.memoryReference,
+		offset = args.offset,
+		instructionOffset = args.instruction_offset or args.instructionOffset,
+		instructionCount = args.instruction_count or args.instructionCount,
+		resolveSymbols = args.resolve_symbols,
+	}, cb)
+end
+
+--- 读内存（supportsReadMemoryRequest）；返回已解码字节 + hex
+function Session:read_memory(args, cb)
+	return self:request("readMemory", {
+		memoryReference = args.memory_reference or args.memoryReference,
+		offset = args.offset,
+		count = args.count,
+	}, function(err, body)
+		if err or not body then
+			return cb and cb(err)
+		end
+		if cb then
+			cb(nil, body, {
+				address = body.address,
+				bytes = body.data,
+				hex = (body.data or ""):gsub("%s+", ""),
+				unreadable_bytes = body.unreadableBytes,
+			})
+		end
+	end)
+end
+
+--- 某行的可用断点位置（supportsBreakpointLocationsRequest）
+function Session:breakpoint_locations(args, cb)
+	return self:request("breakpointLocations", {
+		source = args.source,
+		line = args.line,
+		column = args.column,
+		endLine = args.end_line or args.endLine,
+		endColumn = args.end_column or args.endColumn,
+	}, function(err, body)
+		if cb then
+			cb(err, body and body.breakpoints, body)
 		end
 	end)
 end
@@ -434,8 +540,8 @@ end
 -- ── 事件 ────────────────────────────────────────────────────────────────────
 
 function Session:_on_event(event, body)
-	self.bus:emit("session.event", { event = event, body = body })
-	self.bus:emit("session.event." .. event, body)
+	self:_emit("session.event", { event = event, body = body })
+	self:_emit("session.event." .. event, body)
 
 	if event == "initialized" then
 		if not self.state:is("initializing") then
@@ -454,7 +560,7 @@ function Session:_on_event(event, body)
 			all_threads_stopped = body.allThreadsStopped,
 			hit_breakpoint_ids = body.hitBreakpointIds,
 		}
-		self.bus:emit("session.stopped", {
+		self:_emit("session.stopped", {
 			reason = body.reason,
 			description = body.description,
 			thread_id = body.threadId,
@@ -466,34 +572,34 @@ function Session:_on_event(event, body)
 		if self.state:is("stopped") then
 			self.state:to("running", { reason = body.reason })
 		end
-		self.bus:emit("session.continued", { thread_id = body.threadId, all_threads = body.allThreadsContinued })
+		self:_emit("session.continued", { thread_id = body.threadId, all_threads = body.allThreadsContinued })
 	elseif event == "exited" then
-		self.bus:emit("session.exited", { exit_code = body.exitCode })
+		self:_emit("session.exited", { exit_code = body.exitCode })
 	elseif event == "terminated" then
-		self.bus:emit("session.terminated", { restart = body.restart })
+		self:_emit("session.terminated", { restart = body.restart })
 		if not self.state:is("terminated") then
 			self.state:to("terminating", { reason = "terminated" })
 			self.state:to("terminated")
 		end
 	elseif event == "breakpoint" then
-		self.bus:emit("session.breakpoint", {
+		self:_emit("session.breakpoint", {
 			reason = body.reason,
 			breakpoint = body.breakpoint,
 		})
 	elseif event == "capabilities" then
 		self.caps:merge(body.capabilities)
-		self.bus:emit("session.capabilities", { capabilities = self.caps:raw() })
+		self:_emit("session.capabilities", { capabilities = self.caps:raw() })
 	elseif event == "thread" then
 		if body.reason == "started" then
-			self.threads[body.threadId] = { id = body.threadId, name = "Unknown" }
+			self.threads_by_id[body.threadId] = { id = body.threadId, name = "Unknown" }
 		elseif body.reason == "exited" then
-			self.threads[body.threadId] = nil
+			self.threads_by_id[body.threadId] = nil
 		end
-		self.bus:emit("session.thread", { reason = body.reason, thread_id = body.threadId })
+		self:_emit("session.thread", { reason = body.reason, thread_id = body.threadId })
 	elseif event == "output" then
 		-- category 决定"这条输出该去哪"（stdout/stderr/telemetry/console），
 		-- core 只标注不筛选：UI 想分流就按 category 分桶
-		self.bus:emit("session.output", {
+		self:_emit("session.output", {
 			category = body.category or "console",
 			output = body.output,
 			group = body.group,
@@ -513,7 +619,7 @@ function Session:_on_event(event, body)
 				entry.percentage = p.percentage or entry.percentage
 				self.progress[id] = entry
 			end
-			self.bus:emit("session.progress", {
+			self:_emit("session.progress", {
 				kind = p.kind,
 				progress_id = id,
 				title = p.title,
@@ -540,7 +646,7 @@ function Session:_run_configure_hooks(index)
 	end
 	local ok, err = pcall(hook.fn, next_hook)
 	if not ok then
-		self.bus:emit("session.error", { stage = "configure", err = err })
+		self:_emit("session.error", { stage = "configure", err = err })
 		next_hook()
 	end
 end
@@ -553,13 +659,13 @@ function Session:_finish_configure()
 	local function done()
 		if self.state:is("configuring") then
 			self.state:to("running", { reason = "configured" })
-			self.bus:emit("session.running", {})
+			self:_emit("session.running", {})
 		end
 	end
 	if self.caps:supports("configuration_done") then
 		self:request("configurationDone", nil, function(err)
 			if err then
-				self.bus:emit("session.error", { stage = "configurationDone", err = err })
+				self:_emit("session.error", { stage = "configurationDone", err = err })
 			end
 			done()
 		end)
@@ -604,12 +710,12 @@ function Session:_on_reverse_request(req)
 		self.protocol:respond(req, success, body)
 	end
 
-	self.bus:emit("session.reverse_request", { request = req, respond = respond })
+	self:_emit("session.reverse_request", { request = req, respond = respond })
 
 	for _, h in ipairs(self._request_handlers) do
 		local ok, res = pcall(h, req, respond)
 		if not ok then
-			self.bus:emit("session.error", { stage = "reverse_request", err = res })
+			self:_emit("session.error", { stage = "reverse_request", err = res })
 		elseif responded then
 			return
 		elseif res == true then
@@ -634,14 +740,14 @@ function Session:_on_reverse_request(req)
 			end)
 		end)
 		if not ok then
-			self.bus:emit("session.error", { stage = "run_in_terminal", err = err })
+			self:_emit("session.error", { stage = "run_in_terminal", err = err })
 			respond(false)
 		end
 		return
 	end
 
 	-- 未实现的反向请求：明确回失败，让 adapter 走它的降级路径。
-	self.bus:emit("session.unhandled_request", { request = req })
+	self:_emit("session.unhandled_request", { request = req })
 	respond(false)
 end
 
@@ -668,13 +774,13 @@ function Session:_shutdown(reason)
 			self.state:to("detached", { reason = reason })
 		end
 	end
-	self.bus:emit("session.closed", { reason = reason })
+	self:_emit("session.closed", { reason = reason })
 	local hooks = self._close_hooks
 	self._close_hooks = {}
 	for _, fn in ipairs(hooks) do
 		local ok, err = pcall(fn)
 		if not ok then
-			self.bus:emit("session.error", { stage = "close_hook", err = err })
+			self:_emit("session.error", { stage = "close_hook", err = err })
 		end
 	end
 end
@@ -731,7 +837,7 @@ function Session:_reset()
 	self._closed = false
 	self.protocol = nil
 	self.transport = nil
-	self.threads = {}
+	self.threads_by_id = {}
 	self.stopped = nil
 	self._configured = false
 	self._close_hooks = {}
@@ -765,7 +871,7 @@ function Session:restart(opts, cb)
 		return self:request("restart", arguments, function(err, body)
 			if not err then
 				self.state:to("running")
-				self.bus:emit("session.restarted", { mode = "request" })
+				self:_emit("session.restarted", { mode = "request" })
 			end
 			if cb then
 				cb(err, body)
@@ -791,7 +897,7 @@ function Session:restart(opts, cb)
 			end
 			return
 		end
-		self.bus:emit("session.restarted", { mode = "full", spec = spec })
+		self:_emit("session.restarted", { mode = "full", spec = spec })
 		if cb then
 			cb(nil, { restarted = true })
 		end

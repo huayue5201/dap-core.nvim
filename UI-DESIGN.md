@@ -184,8 +184,8 @@ core.setup({ env = {
 
 | 限制 | 影响 | 现状 |
 | --- | --- | --- |
-| 同一时间只有一个活跃会话 | 无法同时调 py + go | `snapshot().sessions` 已是列表（当前 0 或 1 项），`start` 第二个会被 `already_started` 拒绝 |
-| 断点不分会话 | 多会话时无法"只给 A 会话下断点" | `bp.adapter_id` 已由 adapter 反馈回填；`bp.session_id` 仍未使用 |
+| ~~同一时间只有一个活跃会话~~ | ~~无法同时调 py + go~~ | 已落地：`snapshot().sessions` 多会话、`session_id` 指定目标、`bp.sessions` 按会话状态 |
+| 断点不能只投给某个会话 | 多会话时全量广播 | 断点对象共享，但按会话记录答复；"只给 A 会话"仍属 UI 的会话策略，core 未提供 |
 | ~~exception 断点不是 kind~~ | ~~只能走 `session:set_exception_breakpoints`~~ | 已落地：`exception` kind + 组级 `payload` / `batch` |
 | ~~断点不落盘~~ | ~~重启 nvim 后断点消失~~ | 已落地：`setup{ breakpoint_file }` / `save_breakpoints` / `load_breakpoints`（只存意图） |
 | ~~无 adapter 注册表~~ | ~~调用方每次都要写完整 `spec`~~ | 已落地：`core.register_adapter` + `core.launch(name)` + `${...}` 变量替换 |

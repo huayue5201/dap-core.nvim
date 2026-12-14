@@ -29,18 +29,50 @@ function M.setup(opts)
 	local bus = Bus.new()
 	local configs = Config.store({ configurations = opts.configurations, inputs = opts.inputs })
 	local bps = breakpoint_mod.new({ bus = bus, env = env_mod.get() })
-	local session = Session.new({
-		bus = bus,
-		env = env_mod.get(),
-		caps = opts.caps,
-		request_timeout = opts.request_timeout,
-	})
-	bps.sync:attach(session)
+	local sessions = {}
+
+	--- 新建一个会话并接入（launch 时按需调用；第一个在 setup 时建好）
+	local function new_session()
+		local s = Session.new({
+			bus = bus,
+			env = env_mod.get(),
+			caps = opts.caps,
+			request_timeout = opts.request_timeout,
+		})
+		sessions[s.id] = s
+		bps.sync:attach(s)
+		-- 配置阶段：断点必须先于 configurationDone 完成同步（P4 的时序边界）。
+		-- 每个会话都要挂：第二个会话同样要在自己的 configurationDone 之前拿到断点。
+		s:on_configure(function(done)
+			bps.sync:flush_now(done)
+		end, 10)
+		-- 会话结束：从登记表与 sync 的投递列表里摘掉，活跃会话退到还活着的那个
+		bus:on("session.closed", function(p)
+			-- reason == "restart" 只是同一会话换了个 adapter 进程，登记与投递都保留
+			if p and p.session_id == s.id and p.reason ~= "restart" then
+				sessions[s.id] = nil
+				bps.sync:detach(s)
+				if ctx.session == s and ctx.session:phase() == "detached" then
+					for _, other in pairs(sessions) do
+						if other:phase() ~= "detached" then
+							ctx.session = other
+							break
+						end
+					end
+				end
+			end
+		end)
+		return s
+	end
+
+	local session = new_session()
 
 	ctx = {
 		bus = bus,
 		breakpoints = bps,
 		session = session,
+		sessions = sessions,
+		new_session = new_session,
 		configs = configs,
 		adapters = Adapters,
 		opts = opts,
@@ -112,11 +144,6 @@ function M.setup(opts)
 		end
 	end
 
-	-- 配置阶段：断点必须先于 configurationDone 完成同步（P4 的时序边界）
-	session:on_configure(function(done)
-		bps.sync:flush_now(done)
-	end, 10)
-
 	return ctx
 end
 
@@ -170,7 +197,7 @@ local function session_view(s)
 		phase = s:phase(),
 		capabilities = s.caps:raw(),
 		capabilities_known = s.caps:known(),
-		threads = s.threads,
+		threads = s.threads_by_id,
 		stopped = s.stopped,
 	}
 end
@@ -184,12 +211,26 @@ function M.snapshot()
 	local c = M._ensure()
 	local view = session_view(c.session)
 	local sessions = {}
-	if view.phase ~= "detached" then
-		table.insert(sessions, view)
+	for _, s in pairs(c.sessions or {}) do
+		local v = session_view(s)
+		if v.phase ~= "detached" then
+			table.insert(sessions, v)
+		end
+	end
+	table.sort(sessions, function(a, b)
+		return a.id < b.id
+	end)
+	-- 活跃会话排在第一个：UI 读 sessions[1] 就是"当前这个"
+	for i, v in ipairs(sessions) do
+		if v.id == view.id then
+			table.remove(sessions, i)
+			table.insert(sessions, 1, v)
+			break
+		end
 	end
 	return {
 		sessions = sessions,
-		active_session = sessions[1] and view.id or nil,
+		active_session = view.phase ~= "detached" and view.id or nil,
 		-- 兼容别名：单会话时代的历史字段，UI 请改用 sessions
 		phase = view.phase,
 		adapter = view.adapter,
@@ -270,9 +311,38 @@ function M.register_breakpoint_kind(name, descriptor)
 end
 
 --- 异步只读查询。core 只做协议层封装，不做语义（不回跳转、不弹窗）。
---- name ∈ threads | stack_trace | scopes | variables | evaluate | request
+--- name ∈ threads | stack_trace | scopes | variables | evaluate | source | modules |
+---        loaded_sources | goto_targets | completions | exception_info | disassemble |
+---        read_memory | breakpoint_locations | configurations | request
+local function pick_session(c, args)
+	if type(args) == "table" and args.session_id then
+		local s = c.sessions[args.session_id]
+		if not s then
+			return nil,
+				Err.new("unknown_session", "no session with id " .. tostring(args.session_id), {
+					sessions = (function()
+						local out = {}
+						for id in pairs(c.sessions) do
+							table.insert(out, id)
+						end
+						return out
+					end)(),
+				})
+		end
+		return s
+	end
+	return c.session
+end
+
 function M.query(name, args, cb)
-	local s = M._ensure().session
+	local c = M._ensure()
+	local s, perr = pick_session(c, args)
+	if not s then
+		if cb then
+			cb(perr)
+		end
+		return nil, perr
+	end
 	if name == "configurations" then
 		local out = M._ensure().configs:list()
 		if cb then
@@ -296,6 +366,24 @@ function M.query(name, args, cb)
 		return s:set_variable(args, cb)
 	elseif name == "set_expression" then
 		return s:set_expression(args, cb)
+	elseif name == "source" then
+		return s:source(args, cb)
+	elseif name == "modules" then
+		return s:modules({ start = args.start, count = args.count }, cb)
+	elseif name == "loaded_sources" then
+		return s:loaded_sources(cb)
+	elseif name == "goto_targets" then
+		return s:goto_targets(args, cb)
+	elseif name == "completions" then
+		return s:completions(args, cb)
+	elseif name == "exception_info" then
+		return s:exception_info(args.thread_id, cb)
+	elseif name == "disassemble" then
+		return s:disassemble(args, cb)
+	elseif name == "read_memory" then
+		return s:read_memory(args, cb)
+	elseif name == "breakpoint_locations" then
+		return s:breakpoint_locations(args, cb)
 	elseif name == "evaluate" then
 		return s:evaluate(args.expression, args.frame_id, args.context, cb)
 	elseif name == "request" then
@@ -306,8 +394,26 @@ end
 
 -- ── 便捷访问（只读；写操作一律走 apply）────────────────────────────────────
 
-function M.session()
-	return M._ensure().session
+--- 活跃会话（或指定 id 的会话）
+function M.session(id)
+	local c = M._ensure()
+	if id then
+		return c.sessions[id]
+	end
+	return c.session
+end
+
+--- 所有登记过的会话 id（含已 detached 的，UI 可以据此展示"上次会话"）
+function M.sessions()
+	local c = M._ensure()
+	local out = {}
+	for id, s in pairs(c.sessions) do
+		table.insert(out, { id = id, phase = s:phase(), name = s.adapter and s.adapter.name })
+	end
+	table.sort(out, function(a, b)
+		return a.id < b.id
+	end)
+	return out
 end
 
 function M.breakpoints()
