@@ -14,6 +14,7 @@ local ALIAS = {
 	hit_conditional_breakpoints = "supportsHitConditionalBreakpoints",
 	log_points = "supportsLogPoints",
 	function_breakpoints = "supportsFunctionBreakpoints",
+	column_breakpoints = "supportsColumnBreakpoints",
 	data_breakpoints = "supportsDataBreakpoints",
 	instruction_breakpoints = "supportsInstructionBreakpoints",
 	breakpoint_locations = "supportsBreakpointLocationsRequest",

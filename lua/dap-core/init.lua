@@ -15,6 +15,7 @@ local watch_mod = require("dap-core.watch")
 local Session = require("dap-core.session")
 local Config = require("dap-core.config")
 local Adapters = require("dap-core.adapters")
+local Caps = require("dap-core.capabilities")
 local log = require("dap-core.log")
 
 local M = {}
@@ -468,6 +469,15 @@ function M.snapshot()
 					scope = d.scope,
 					request = d.request,
 					capability = d.capability,
+					capability_raw = d.capability and (Caps.ALIAS[d.capability] or d.capability) or nil,
+					modifiers = d.modifiers,
+					modifiers_raw = d.modifiers and (function()
+						local out = {}
+						for field, cap in pairs(d.modifiers) do
+							out[field] = Caps.ALIAS[cap] or cap
+						end
+						return out
+					end)() or nil,
 					available = c.breakpoints.registry:enabled_for(d.name, c.session.caps),
 					-- 能否从编辑器锚点直接建立（决定 UI 是否在有光标时提供该类型）
 					anchorable = d.from_anchor ~= nil,

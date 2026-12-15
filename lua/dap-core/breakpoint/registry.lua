@@ -63,6 +63,7 @@ local function normalize(name, d)
 		scope = scope,
 		request = d.request,
 		capability = d.capability,
+		modifiers = d.modifiers,
 		-- batch = 响应不是逐条对应（成功即视为全部生效）
 		batch = d.batch == true,
 		payload = d.payload,
@@ -206,6 +207,34 @@ function Registry:enabled_for(kind, caps)
 		return false
 	end
 	return true
+end
+
+--- 返回当前能力下缺失的 capability 列表（kind 自身 + 断点上实际用到的 modifier）。
+--- 空表 = 全部可用；caps 未知时视为可用（本地意图优先，sync 再标记）。
+---@param kind string
+---@param payload table?
+---@param caps table?
+---@return string[]
+function Registry:missing_for(kind, payload, caps)
+	local out = {}
+	local d = self._kinds[kind]
+	if not d then
+		return out
+	end
+	if caps and type(caps.known) == "function" and caps:known() == true then
+		if d.capability and not caps:supports(d.capability) then
+			out[#out + 1] = require("dap-core.capabilities").ALIAS[d.capability] or d.capability
+		end
+		if d.modifiers and type(payload) == "table" then
+			for field, cap in pairs(d.modifiers) do
+				local v = payload[field]
+				if v ~= nil and v ~= "" and not caps:supports(cap) then
+					out[#out + 1] = require("dap-core.capabilities").ALIAS[cap] or cap
+				end
+			end
+		end
+	end
+	return out
 end
 
 return M

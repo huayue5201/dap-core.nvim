@@ -7,6 +7,10 @@ local util = require("dap-core.util")
 
 return {
 	name = "instruction",
+	modifiers = {
+		condition = "conditional_breakpoints",
+		hit_condition = "hit_conditional_breakpoints",
+	},
 	label = "Instruction Breakpoint",
 	position = "address",
 	scope = "global",

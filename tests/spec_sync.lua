@@ -30,6 +30,7 @@ local function fake_session(opts)
 			supportsFunctionBreakpoints = true,
 			supportsDataBreakpoints = true,
 			supportsInstructionBreakpoints = true,
+			supportsColumnBreakpoints = true,
 		}),
 	}
 	function s:is_active()
@@ -175,5 +176,45 @@ describe("sync", function()
 		pending[#pending]()
 		assert_eq(1, #session.requests, "one coalesced request")
 		assert_eq(3, #session.requests[1].args.breakpoints)
+	end)
+end)
+
+describe("sync modifier capabilities", function()
+	it("marks breakpoints with unsupported modifiers as unsupported and skips sending", function()
+		local reg = types.register_defaults(Registry.new())
+		local store = Store.new({ registry = reg })
+		local session = fake_session({ caps = { supportsConditionalBreakpoints = false } })
+		session.id = "s"
+		local sync = Sync.new({ store = store, registry = reg, env = env() })
+		sync:attach(session)
+		local bp = store:add("source", { source = { path = "/tmp/a.lua" }, line = 1, condition = "x > 1" })
+		sync:flush_now(function() end)
+		assert_eq("unsupported", bp.status)
+		local msg = bp.message or (bp.sessions and bp.sessions[session.id] and bp.sessions[session.id].message) or ""
+		assert_true(tostring(msg):find("supportsConditionalBreakpoints", 1, true) ~= nil, msg)
+		local sent = false
+		for _, r in ipairs(session.requests) do
+			if
+				r.command == "setBreakpoints"
+				and r.arguments
+				and r.arguments.breakpoints
+				and #r.arguments.breakpoints > 0
+			then
+				sent = true
+			end
+		end
+		assert_false(sent, "unsupported modifier breakpoint must not be sent")
+	end)
+
+	it("gates column breakpoints on supportsColumnBreakpoints", function()
+		local reg = types.register_defaults(Registry.new())
+		local store = Store.new({ registry = reg })
+		local session = fake_session({ caps = { supportsColumnBreakpoints = false } })
+		session.id = "s"
+		local sync = Sync.new({ store = store, registry = reg, env = env() })
+		sync:attach(session)
+		local bp = store:add("column", { source = { path = "/tmp/a.lua" }, line = 1, column = 3 })
+		sync:flush_now(function() end)
+		assert_eq("unsupported", bp.status)
 	end)
 end)

@@ -8,6 +8,10 @@ local util = require("dap-core.util")
 
 return {
 	name = "data",
+	modifiers = {
+		condition = "conditional_breakpoints",
+		hit_condition = "hit_conditional_breakpoints",
+	},
 	label = "Data Breakpoint",
 	position = "named",
 	scope = "global",

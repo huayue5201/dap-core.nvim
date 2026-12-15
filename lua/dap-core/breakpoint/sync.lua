@@ -144,14 +144,16 @@ function Sync:_buckets(group, caps)
 					return b.enabled
 				end))
 			do
-				local key = self:_scope_key(group.scope, bp)
-				if key then
-					local b = buckets[key]
-					if not b then
-						b = {}
-						buckets[key] = b
+				if #self.registry:missing_for(d.name, bp.payload, caps) == 0 then
+					local key = self:_scope_key(group.scope, bp)
+					if key then
+						local b = buckets[key]
+						if not b then
+							b = {}
+							buckets[key] = b
+						end
+						table.insert(b, { bp = bp, kind = d })
 					end
-					table.insert(b, { bp = bp, kind = d })
 				end
 			end
 		end
@@ -363,9 +365,10 @@ function Sync:flush(cb)
 	for _, g in ipairs(work) do
 		for _, session in ipairs(sessions) do
 			for _, d in ipairs(g.kinds) do
-				if not self.registry:enabled_for(d.name, session.caps) then
-					for _, bp in ipairs(self.store:list(d.name)) do
-						self.store:set_status(bp.id, "unsupported", "adapter lacks " .. tostring(d.capability), {
+				for _, bp in ipairs(self.store:list(d.name)) do
+					local missing = self.registry:missing_for(d.name, bp.payload, session.caps)
+					if #missing > 0 then
+						self.store:set_status(bp.id, "unsupported", "adapter lacks " .. table.concat(missing, ", "), {
 							session_id = session.id,
 						})
 					end

@@ -5,6 +5,11 @@ local util = require("dap-core.util")
 
 return {
 	name = "function",
+	modifiers = {
+		condition = "conditional_breakpoints",
+		hit_condition = "hit_conditional_breakpoints",
+		log_message = "log_points",
+	},
 	label = "Function Breakpoint",
 	position = "named",
 	scope = "global",

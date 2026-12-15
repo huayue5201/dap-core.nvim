@@ -10,6 +10,12 @@ return {
 	position = "source",
 	scope = "buffer",
 	request = "setBreakpoints",
+	capability = "column_breakpoints",
+	modifiers = {
+		condition = "conditional_breakpoints",
+		hit_condition = "hit_conditional_breakpoints",
+		log_message = "log_points",
+	},
 	order = 20,
 	persist = { "source", "line", "column", "condition", "hit_condition", "log_message" },
 	required = { "source", "line", "column" },
