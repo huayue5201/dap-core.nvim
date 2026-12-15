@@ -36,6 +36,46 @@ local defs = {}
 ---   dap.adapters.python = { type = "executable", command = "python3", args = { ... } }
 ---   dap.adapters.delve  = { type = "spawn_tcp", command = "dlv", args = { ... }, ready_pattern = ... }
 --- 也接受旧描述符（type 省略或等于 key）：{ command = ..., prepare = ... }
+local function normalize_port_args(args)
+	local out = {}
+	for i, v in ipairs(args or {}) do
+		if type(v) == "string" then
+			out[i] = v:gsub("%${port}", "{port}")
+		else
+			out[i] = v
+		end
+	end
+	return out
+end
+
+local function resolve_command(cmd, type_name)
+	local t = type(cmd)
+	if t == "string" then
+		return cmd
+	end
+	if t ~= "table" then
+		return nil, Err.new("adapter_command_missing", "adapter command is missing", { type = type_name or "" })
+	end
+	if vim and vim.fn and vim.fn.executable then
+		local tried = {}
+		for _, cand in ipairs(cmd) do
+			local path = type(cand) == "string" and cand or tostring(cand)
+			path = vim.fn.expand and vim.fn.expand(path) or path
+			tried[#tried + 1] = path
+			if vim.fn.executable(path) == 1 then
+				return path
+			end
+		end
+		return nil,
+			Err.new(
+				"adapter_command_missing",
+				"adapter command not found (tried: " .. table.concat(tried, ", ") .. ")",
+				{ type = type_name or "" }
+			)
+	end
+	return cmd[1]
+end
+
 function M.normalize(name, def)
 	if type(def) ~= "table" then
 		return nil, Err.new("invalid_adapter", "adapter definition must be a table", { type = tostring(name) })
@@ -44,11 +84,27 @@ function M.normalize(name, def)
 	local kind = copy.type
 	if kind == "executable" or kind == "server" or kind == "spawn_tcp" then
 		local transport
-		if kind == "executable" then
+		if kind == "server" and type(copy.executable) == "table" then
+			-- nvim-dap 风格：{ type = "server", host = ..., port = "${port}",
+			--   executable = { command = ..., args = { "--port", "${port}" } } }
+			local exe = copy.executable
+			transport = {
+				kind = "spawn_tcp",
+				command = exe.command or copy.command,
+				args = normalize_port_args(exe.args or copy.args),
+				ready_pattern = copy.ready_pattern or exe.ready_pattern,
+				ready_timeout = copy.ready_timeout or exe.ready_timeout,
+				retries = copy.retries or exe.retries,
+				cwd = exe.cwd or copy.cwd,
+				env = exe.env or copy.env,
+			}
+		elseif kind == "executable" then
 			transport = {
 				kind = "stdio",
 				command = copy.command,
 				args = util.copy(copy.args or {}),
+				cwd = copy.cwd,
+				env = copy.env,
 			}
 		elseif kind == "server" then
 			transport = {
@@ -63,7 +119,9 @@ function M.normalize(name, def)
 				args = util.copy(copy.args or {}),
 				ready_pattern = copy.ready_pattern,
 				ready_timeout = copy.ready_timeout,
+				retries = copy.retries,
 				cwd = copy.cwd,
+				env = copy.env,
 			}
 		end
 		local out = { type = name, transport = transport }
@@ -253,6 +311,13 @@ function M.resolve(type_name, config, ctx)
 	transport_resolved, err = Config.substitute(transport, ctx)
 	if err then
 		return nil, err
+	end
+	if transport_resolved.command ~= nil then
+		local cmd, cerr = resolve_command(transport_resolved.command, def.type)
+		if not cmd then
+			return nil, cerr
+		end
+		transport_resolved.command = cmd
 	end
 
 	local spec = {

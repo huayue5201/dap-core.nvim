@@ -22,6 +22,36 @@ describe("plain tables: adapters", function()
 		assert_eq("d", sp.transport.command)
 	end)
 
+
+	it("supports nvim-dap style server+executable and ${port} placeholder", function()
+		local n = Adapters.normalize("demo-nvim", {
+			type = "server",
+			host = "127.0.0.1",
+			port = "${port}",
+			executable = { command = "demo", args = { "--port", "${port}" } },
+			ready_timeout = 200,
+		})
+		assert_eq("spawn_tcp", n.transport.kind)
+		assert_eq("demo", n.transport.command)
+		assert_eq("--port", n.transport.args[1])
+		assert_eq("{port}", n.transport.args[2])
+		assert_eq(200, n.transport.ready_timeout)
+	end)
+
+	it("evaluates function values in configuration fields", function()
+		local v, err = require("dap-core.config").substitute({
+			program = function()
+				return "/tmp/" .. "demo"
+			end,
+			nested = { fn = function() return "${workspaceFolder}/x" end },
+		}, { workspace_folder = "/w" })
+		assert_eq(nil, err)
+		assert_eq("/tmp/demo", v.program)
+		assert_eq("/w/x", v.nested.fn)
+		local _, ferr = require("dap-core.config").substitute({ program = function() error("boom") end }, {})
+		assert_eq("config_function_failed", ferr and ferr.code)
+	end)
+
 	it("registers tables assigned to dap.adapters and resolves specs", function()
 		Adapters.reset()
 		core.setup()

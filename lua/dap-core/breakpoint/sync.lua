@@ -284,8 +284,9 @@ function Sync:_send(group, scope_key, entries, session, cb)
 					e.kind.decode(el, e.bp)
 				end
 			else
-				-- adapter 未返回对应元素：视为未被接受
-				self.store:set_status(e.bp.id, "rejected", "no response element", {
+				-- adapter 未返回对应元素：保持 pending（例如 js-debug 的子会话不负责断点，
+				-- 会返回空的 breakpoints 数组；不能因此把已由父会话验证的断点打成 rejected）
+				self.store:set_status(e.bp.id, "pending", "adapter returned no breakpoint entry", {
 					session_id = session and session.id or nil,
 				})
 			end

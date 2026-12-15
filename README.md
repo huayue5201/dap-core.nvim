@@ -264,7 +264,16 @@ dap.adapters.delve  = { type = "spawn_tcp", command = "dlv", args = { "dap", "--
 dap.configurations.python = {
 	{ name = "Python: Current File", type = "python", request = "launch",
 	  program = "${file}", cwd = "${workspaceFolder}" },
+	-- 配置字段可以是函数（同 nvim-dap）：运行时求值
+	-- program = function() return vim.fn.input("Path to executable: ") end,
 }
+
+-- 也支持 nvim-dap 风格的 server + executable（${port} 占位符）与 command 候选列表：
+-- dap.adapters.codelldb = {
+--   type = "server", host = "127.0.0.1", port = "${port}",
+--   executable = { command = { "codelldb", "~/.local/share/nvim/mason/bin/codelldb" },
+--                  args = { "--port", "${port}" } },
+-- }
 
 dap.setup()
 ui.setup({ panel = { auto_open = true } })

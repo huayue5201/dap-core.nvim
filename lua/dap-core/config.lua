@@ -124,6 +124,16 @@ function M.substitute(value, ctx, depth)
 	local t = type(value)
 	if t == "string" then
 		return substitute_string(value, ctx)
+	elseif t == "function" then
+		-- 与 nvim-dap 一致：配置字段可以写函数（如 program = function() return vim.fn.input(...) end）。
+		local ok, res = pcall(value, ctx)
+		if not ok then
+			return nil, Err.new("config_function_failed", tostring(res), {})
+		end
+		if res == nil then
+			return nil
+		end
+		return M.substitute(res, ctx, depth + 1)
 	elseif t ~= "table" then
 		return value
 	end
