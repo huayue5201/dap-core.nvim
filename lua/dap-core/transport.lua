@@ -343,19 +343,26 @@ function SpawnTcp:_connect()
 	self._starting = true
 	local luv = get_uv()
 	local port = self.port
-	local pipe = luv.new_tcp()
-	self._pipe = pipe
 	local tries = 0
 	local timer = luv.new_timer()
 	local function attempt()
 		if self._closed then
 			return
 		end
+		-- libuv 的 tcp handle 连接失败后不能复用，每次重试换一个 handle
+		local pipe = luv.new_tcp()
+		self._pipe = pipe
 		pipe:connect("127.0.0.1", port, function(err)
 			if self._closed then
+				if not pipe:is_closing() then
+					pipe:close()
+				end
 				return
 			end
 			if err then
+				if not pipe:is_closing() then
+					pipe:close()
+				end
 				tries = tries + 1
 				if tries >= self._tries then
 					self:close()

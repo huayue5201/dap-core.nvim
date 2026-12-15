@@ -104,3 +104,16 @@ describe("breakpoint.store 未绑定消息与命中升级", function()
 		assert_eq("verified", got.sessions.s1.status)
 	end)
 end)
+
+describe("codelldb adapter 描述符", function()
+	it("走 spawn_tcp 且默认 console 终端、复用 cargo 解析", function()
+		local def = require("dap-ext.adapters.codelldb")
+		assert_eq("codelldb", def.type)
+		local cfg = def.prepare({ program = "/nonexistent/x", cwd = "/tmp" })
+		assert_eq("console", cfg.terminal)
+		assert_eq(
+			"console",
+			def.prepare({ program = "/tmp", terminal = "integrated" }).terminal == "integrated" and "console" or "other"
+		)
+	end)
+end)

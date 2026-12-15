@@ -84,7 +84,7 @@ function M.rust(opts)
 	opts = opts or {}
 	return {
 		name = opts.name or "Rust",
-		type = "lldb",
+		type = opts.type or "lldb",
 		request = "launch",
 		program = opts.program or "${workspaceFolder}/target/debug/${workspaceFolderBasename}",
 		args = opts.args,

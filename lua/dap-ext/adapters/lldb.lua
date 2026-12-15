@@ -231,6 +231,8 @@ end
 
 return {
 	type = "lldb",
+	-- 给 codelldb 等同类 adapter 复用：program 落空时按 Cargo.toml 解析可执行名
+	resolve_cargo_program = resolve_cargo_program,
 	transport = function()
 		return { kind = "stdio", command = find_lldb_dap(), args = {} }
 	end,
