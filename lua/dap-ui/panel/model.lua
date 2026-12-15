@@ -195,6 +195,10 @@ function Model:select_frame(frame)
 	self.selected_frame = frame.id
 	self.scopes = nil
 	self:load_scopes(frame)
+	-- 监视表达式要在"当前选中的帧"里求值（否则外层帧的局部变量会报 undeclared）
+	if self.core.refresh_watches then
+		pcall(self.core.refresh_watches, { frame_id = frame.id })
+	end
 end
 
 function Model:load_scopes(frame)

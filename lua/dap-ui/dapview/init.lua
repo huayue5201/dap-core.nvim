@@ -210,7 +210,15 @@ local function hl_is_visible(name)
 	if not ok or type(h) ~= "table" then
 		return false
 	end
-	local has_color = h.fg or h.bg or h.sp or h.bold or h.italic or h.underline or h.undercurl or h.reverse or h.strikethrough
+	local has_color = h.fg
+		or h.bg
+		or h.sp
+		or h.bold
+		or h.italic
+		or h.underline
+		or h.undercurl
+		or h.reverse
+		or h.strikethrough
 	if not has_color and h.cterm then
 		has_color = h.cterm.fg or h.cterm.bg or h.cterm.bold or h.cterm.italic or h.cterm.underline
 	end
@@ -365,6 +373,64 @@ local function empty_view(message)
 	state.rows = {}
 end
 
+local function render_vars_at(lines, hls, rows, ref, depth, parent_id)
+	local model = state.model
+	local vars = model.vars and model.vars[ref]
+	if type(vars) == "table" and vars.error then
+		local text = string.rep("\t", depth + 1) .. tostring(vars.error)
+		local idx = #lines
+		lines[#lines + 1] = text
+		hls[#hls + 1] = { idx, 0, #text, "DapViewWatchError" }
+		rows[idx + 1] = { kind = "error" }
+		return
+	end
+	if not vars then
+		local idx = #lines
+		local text = string.rep("\t", depth) .. "…"
+		lines[#lines + 1] = text
+		rows[idx + 1] = { kind = "loading" }
+		return
+	end
+	local page = model.pages and model.pages[ref]
+	for i, v in ipairs(vars) do
+		local node_id = parent_id .. ":" .. i .. ":" .. tostring(v.name)
+		local is_open = model.expanded[node_id] == true
+		local can = (v.variablesReference or 0) > 0
+		local prefix = can and (is_open and cfg.icons.expanded or cfg.icons.collapsed) or ""
+		local value = tostring(v.value or ""):gsub("\n+", " ")
+		local trimmed = tostring(v.name) .. (#value > 0 and " = " or "") .. value
+		local text = string.rep("\t", depth) .. prefix .. trimmed
+		local idx = #lines
+		lines[#lines + 1] = text
+		local hstart = depth + #prefix
+		hls[#hls + 1] = { idx, hstart, hstart + #tostring(v.name), "DapViewWatchExpr" }
+		local vh = hl_from_variable(v)
+		if vh then
+			local vstart = hstart + #tostring(v.name) + 3
+			if vstart < #text then
+				hls[#hls + 1] = { idx, vstart, #text, "DapView" .. vh }
+			end
+		end
+		rows[idx + 1] = {
+			kind = "var",
+			node_id = node_id,
+			ref = v.variablesReference,
+			parent_ref = ref,
+			expandable = can,
+			variable = v,
+		}
+		if can and is_open then
+			render_vars_at(lines, hls, rows, v.variablesReference, depth + 1, node_id)
+		end
+	end
+	if page and page.has_more then
+		local text = string.rep("\t", depth) .. "…"
+		local idx = #lines
+		lines[#lines + 1] = text
+		rows[idx + 1] = { kind = "more", ref = ref }
+	end
+end
+
 local function render_watches()
 	state.rows = {}
 	local list = (snap().watches or {}).list or {}
@@ -372,14 +438,20 @@ local function render_watches()
 		empty_view("No expressions")
 		return
 	end
+	local model = state.model
 	local lines, hls = {}, {}
 	for _, w in ipairs(list) do
 		local name = w.label or w.expression or "?"
-		local text, value_hl, prefix = "", nil, ""
+		local value_hl
 		local result = w.result
 		local value = result and result.value
+		local value_ref = result and result.variables_reference
+		local node_id = "watch:" .. tostring(w.id)
+		local can = type(value_ref) == "number" and value_ref > 0
+		local is_open = can and model.expanded[node_id] == true
+		local prefix = can and (is_open and cfg.icons.expanded or cfg.icons.collapsed) or ""
+		local text
 		if w.enabled == false then
-			prefix = cfg.icons.disabled .. " "
 			text = prefix .. name .. " = " .. tostring(value or "")
 			value_hl = "VirtualText"
 		elseif w.error then
@@ -398,74 +470,28 @@ local function render_watches()
 		local name_start = #prefix
 		hls[#hls + 1] = { idx, name_start, name_start + #name, "DapViewWatchExpr" }
 		if value_hl and #text > #prefix + #name then
-			local vstart = #prefix + #name + (w.pending and 1 or (w.enabled == false and 3 or 3))
+			local vstart = #prefix + #name + 3
 			if vstart < #text then
 				hls[#hls + 1] = { idx, vstart, #text, "DapView" .. value_hl }
 			end
 		end
-		state.rows[idx + 1] = { kind = "watch", watch = w, expression = w.expression }
+		state.rows[idx + 1] = {
+			kind = "watch",
+			watch = w,
+			expression = w.expression,
+			node_id = node_id,
+			ref = can and value_ref or nil,
+			expandable = can,
+		}
+		if can and is_open then
+			render_vars_at(lines, hls, state.rows, value_ref, 1, node_id)
+		end
 	end
 	set_lines(state.buf, lines, hls)
 end
 
 local function render_variables_tree(lines, hls, rows)
 	local model = state.model
-	local function walk(ref, depth, parent_id)
-		local vars = model.vars and model.vars[ref]
-		if type(vars) == "table" and vars.error then
-			local text = string.rep("\t", depth + 1) .. tostring(vars.error)
-			local idx = #lines
-			lines[#lines + 1] = text
-			hls[#hls + 1] = { idx, 0, #text, "DapViewWatchError" }
-			rows[idx + 1] = { kind = "error" }
-			return
-		end
-		if not vars then
-			local idx = #lines
-			local text = string.rep("\t", depth) .. "…"
-			lines[#lines + 1] = text
-			rows[idx + 1] = { kind = "loading" }
-			return
-		end
-		local page = model.pages and model.pages[ref]
-		for i, v in ipairs(vars) do
-			local node_id = parent_id .. ":" .. i .. ":" .. tostring(v.name)
-			local is_open = model.expanded[node_id] == true
-			local can = (v.variablesReference or 0) > 0
-			local prefix = can and (is_open and cfg.icons.expanded or cfg.icons.collapsed) or ""
-			local value = tostring(v.value or ""):gsub("\n+", " ")
-			local trimmed = v.name .. (#value > 0 and " = " or "") .. value
-			local text = string.rep("\t", depth) .. prefix .. trimmed
-			local idx = #lines
-			lines[#lines + 1] = text
-			local hstart = depth + #prefix
-			hls[#hls + 1] = { idx, hstart, hstart + #tostring(v.name), "DapViewWatchExpr" }
-			local vh = hl_from_variable(v)
-			if vh then
-				local vstart = hstart + #tostring(v.name) + 3
-				if vstart < #text then
-					hls[#hls + 1] = { idx, vstart, #text, "DapView" .. vh }
-				end
-			end
-			rows[idx + 1] = {
-				kind = "var",
-				node_id = node_id,
-				ref = v.variablesReference,
-				parent_ref = ref,
-				expandable = can,
-				variable = v,
-			}
-			if can and is_open then
-				walk(v.variablesReference, depth + 1, node_id)
-			end
-		end
-		if page and page.has_more then
-			local text = string.rep("\t", depth) .. "…"
-			local idx = #lines
-			lines[#lines + 1] = text
-			rows[idx + 1] = { kind = "more", ref = ref }
-		end
-	end
 	for _, s in ipairs(model.scopes or {}) do
 		local node_id = "scope:" .. tostring(s.variablesReference)
 		local is_open = model.expanded[node_id] == true
@@ -484,7 +510,7 @@ local function render_variables_tree(lines, hls, rows)
 			scope = s,
 		}
 		if can and is_open then
-			walk(s.variablesReference, 1, node_id)
+			render_vars_at(lines, hls, rows, s.variablesReference, 1, node_id)
 		end
 	end
 end
@@ -1104,10 +1130,16 @@ end
 
 local function toggle_watch()
 	local row = current_row()
-	if row and row.watch then
-		core_mod.apply({ type = "watch.toggle", id = row.watch.id })
-		M.render()
+	if not row or not row.watch then
+		return
 	end
+	if row.expandable and row.ref and row.ref > 0 and not row.watch.error and row.watch.enabled ~= false then
+		state.model:toggle(row.node_id, row.ref)
+		M.render()
+		return
+	end
+	core_mod.apply({ type = "watch.toggle", id = row.watch.id })
+	M.render()
 end
 
 local function delete_watch()

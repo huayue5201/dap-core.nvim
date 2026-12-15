@@ -216,6 +216,7 @@ function M.resolve(type_name, config, ctx)
 		request = config.request or def.default_request or "launch",
 		arguments = arguments,
 		transport = transport_resolved,
+		repl_context = def.repl_context,
 	}
 	if config.initialize then
 		local init, ierr = Config.substitute(config.initialize, ctx)

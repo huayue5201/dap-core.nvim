@@ -58,5 +58,8 @@ return {
 		return config
 	end,
 	default_request = "launch",
+	-- codelldb 的 repl 上下文是"命令模式"（表达式要加 ? 前缀）；
+	-- 我们的 REPL 想让用户直接写表达式，所以改用 watch 上下文求值
+	repl_context = "watch",
 	aliases = { "rust", "cpp", "c" },
 }

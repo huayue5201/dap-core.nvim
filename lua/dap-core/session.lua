@@ -602,10 +602,16 @@ function Session:set_expression(args, cb)
 end
 
 function Session:evaluate(expression, frame_id, context, cb)
+	local ctx = context or "repl"
+	-- 有些 adapter 的 repl 上下文是命令模式（codelldb 要求表达式以 ? 开头），
+	-- 由描述符声明 repl_context 换一个等价上下文（如 watch）
+	if ctx == "repl" and self.adapter and self.adapter.repl_context then
+		ctx = self.adapter.repl_context
+	end
 	return self:request("evaluate", {
 		expression = expression,
 		frameId = frame_id,
-		context = context or "repl",
+		context = ctx,
 	}, cb)
 end
 

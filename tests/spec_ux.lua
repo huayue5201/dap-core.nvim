@@ -117,3 +117,31 @@ describe("codelldb adapter 描述符", function()
 		)
 	end)
 end)
+
+describe("adapter repl_context 映射", function()
+	local Session = require("dap-core.session").Session
+	it("codelldb 的 repl 求值改用 watch 上下文", function()
+		local captured
+		local s = setmetatable({
+			adapter = { repl_context = "watch" },
+			request = function(_, command, args)
+				captured = { command = command, args = args }
+			end,
+		}, { __index = Session })
+		s:evaluate("cli", 7, "repl", function() end)
+		assert_eq("evaluate", captured.command)
+		assert_eq("watch", captured.args.context)
+		assert_eq(7, captured.args.frameId)
+	end)
+	it("其他 adapter 保持 repl 上下文", function()
+		local captured
+		local s = setmetatable({
+			adapter = { type = "debugpy" },
+			request = function(_, _, args)
+				captured = args
+			end,
+		}, { __index = Session })
+		s:evaluate("1 + 1", nil, "repl", function() end)
+		assert_eq("repl", captured.context)
+	end)
+end)
