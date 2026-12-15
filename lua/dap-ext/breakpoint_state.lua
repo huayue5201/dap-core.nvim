@@ -147,12 +147,34 @@ function M.root()
 	return state.root
 end
 
+--- 停掉监听并把 enabled 置回 false，但**不保存**当前 store（detach 用于 core.setup 重建 store 前）。
+function M.detach()
+	cancel_timer()
+	for _, h in ipairs(state.handles) do
+		pcall(function()
+			if type(h) == "table" and h.close then
+				h.close()
+			elseif type(h) == "function" then
+				h()
+			end
+		end)
+	end
+	state.handles = {}
+	if state.augroup and vim and vim.api then
+		pcall(vim.api.nvim_del_augroup_by_id, state.augroup)
+		state.augroup = nil
+	end
+	state.enabled = false
+end
+
 --- 启用按项目断点持久化。
 ---@param opts { dir:string?, root:string?, notify:boolean? }?
 function M.setup(opts)
 	opts = opts or {}
 	if state.enabled then
-		M.disable()
+		-- 不能走 disable()：它会 save_now 当前（可能已被 core.setup 换成新）的 store，
+		-- 把磁盘上的旧断点覆盖成空文件。这里只摘监听，随后从磁盘重新读。
+		M.detach()
 	end
 	state.enabled = true
 	state.dir = opts.dir or default_dir()
@@ -160,7 +182,16 @@ function M.setup(opts)
 	state.suppress = true
 	local count = M.load({ root = state.root })
 	state.suppress = false
-	if opts.notify ~= false and count > 0 and vim and vim.schedule and vim.notify then
+	state.notified = state.notified or {}
+	if
+		opts.notify ~= false
+		and count > 0
+		and not state.notified[state.root]
+		and vim
+		and vim.schedule
+		and vim.notify
+	then
+		state.notified[state.root] = true
 		vim.schedule(function()
 			vim.notify("dap: restored " .. tostring(count) .. " breakpoint(s)", vim.log.levels.INFO)
 		end)

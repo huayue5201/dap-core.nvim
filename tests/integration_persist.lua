@@ -53,6 +53,14 @@ check(
 	raw
 )
 
+-- 回归：真实启动顺序是先有隐式 setup（如 register_adapter 触发），随后显式 core.setup。
+-- 旧实现会在第二次 setup 时把已落盘的断点文件覆盖成空文件。
+core.setup({ breakpoint_state = { dir = state_dir, root = project, notify = false } })
+local snap_resetup = core.snapshot()
+check(snap_resetup.breakpoints.count == 1, "显式 core.setup 重载后断点仍在", snap_resetup.breakpoints.count)
+local raw2 = io.open(file, "r") and io.open(file, "r"):read("*a") or ""
+check(raw2:find('"condition"', 1, true) ~= nil, "重复 setup 不会把断点文件写空", raw2)
+
 -- 再模拟一次进程内"重启"：先关掉旧状态（会把当前断点存盘），重建 core 状态，再从文件恢复
 bs.disable()
 core.setup({ breakpoint_state = false })

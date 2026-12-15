@@ -70,6 +70,13 @@ end
 
 function M.setup(opts)
 	opts = opts or {}
+	-- 重建 store 之前先摘掉旧的断点持久化监听（不保存：旧 store 可能已被替换，保存会把磁盘文件写空）。
+	if ctx ~= nil then
+		local ok_bs, bs = pcall(require, "dap-ext.breakpoint_state")
+		if ok_bs and type(bs.detach) == "function" then
+			bs.detach()
+		end
+	end
 	-- 内建 adapter 描述符在补充模块里（core 不认识具体 adapter 名字）。
 	-- 没装 dap-ext 也能用 core，只是没有开箱可用的 adapter。
 	if opts.builtin_adapters ~= false then
