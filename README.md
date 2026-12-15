@@ -1,5 +1,9 @@
 # dap-core.nvim
 
+> **仓库拆分（2026-12）**：本仓库只包含 core（协议/会话状态机/断点框架/适配器/launch.json/dap-ai）与 `dap-ext`。UI 已拆到独立仓库 `dap-ui.nvim`（`lua/dap-ui`，依赖本仓库，提供 `:DapCoreUI` 命令、dapview 布局、断点 sign/行内值/hover/REPL/反汇编/内存视图等；文档见该仓库 README 与 UI-DESIGN.md）。下面的 UI 章节保留为历史设计说明，实际安装请两个仓库都装。
+
+
+
 DAP 的**核心**：会话、断点、能力协商、状态机。
 
 不做 UI。不做 keymap。不做 adapter 安装器。不做 REPL。

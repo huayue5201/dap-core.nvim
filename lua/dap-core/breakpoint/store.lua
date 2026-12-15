@@ -344,7 +344,7 @@ function Store:clear(kind)
 		self._by_kind[k] = nil
 	end
 	if #removed > 0 then
-		self._bump(kind, "breakpoint.cleared", nil)
+		self:_bump(kind, "breakpoint.cleared", nil)
 	end
 	return removed
 end

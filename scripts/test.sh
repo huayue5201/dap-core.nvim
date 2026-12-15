@@ -25,8 +25,6 @@ if [ "$mode" != "unit" ]; then
 		*) case "$f" in *"$mode"*) ;; *) continue ;; esac ;;
 		esac
 		rtp="."
-		# 发行版助手在 examples/ 下，需要单独进 rtp
-		[[ "$f" == *distro* ]] && rtp=".,examples/pytools"
 		echo "== nvim -l $f"
 		nvim --headless -u NONE --cmd "set rtp+=$rtp" -l "$f" || fail=1
 	done

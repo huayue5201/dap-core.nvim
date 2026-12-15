@@ -73,6 +73,9 @@ function assert_table(v, msg)
 	end
 end
 
+local _json_lite = require("tests.json_lite")
+require("dap-core.json").configure({ encode = _json_lite.encode, decode = _json_lite.decode })
+
 require("dap-core.env").configure({
 	notify = function(msg, level)
 		if level and level >= 4 then
@@ -93,48 +96,31 @@ require("dap-core.env").configure({
 })
 
 for _, spec in ipairs({
-	"spec_state",
-	"spec_protocol",
-	"spec_breakpoint",
-	"spec_sync",
-	"spec_anchor",
-	"spec_session",
-	"spec_intent",
-	"spec_config",
-	"spec_p1",
-	"spec_p2",
-	"spec_ui_render",
-	"spec_ui_tree",
-	"spec_ui_model",
-	"spec_ui_inline",
-	"spec_ui_hover",
-	"spec_ui_console",
-	"spec_ui_prompt",
-	"spec_ui_launch",
-	"spec_compound",
-	"spec_mcp",
-	"spec_ui_split",
-	"spec_distro",
-	"spec_example_kind",
-	"spec_ui_boundary",
-	"spec_multi",
-	"spec_watch",
-	"spec_dapview",
-	"spec_env",
-	"spec_boundary",
-	"spec_var",
-	"spec_sourcemap",
-	"spec_keys",
-	"spec_ui_watch",
 	"spec_ai_context",
 	"spec_ai_tools",
+	"spec_anchor",
+	"spec_boundary",
+	"spec_breakpoint",
+	"spec_compound",
+	"spec_config",
+	"spec_distro",
+	"spec_env",
+	"spec_example_kind",
+	"spec_intent",
 	"spec_jsonc",
-	"spec_schema",
 	"spec_launchjson",
-	"spec_infra",
-	"spec_new",
-	"spec_ui_config",
-	"spec_ux",
+	"spec_mcp",
+	"spec_multi",
+	"spec_p1",
+	"spec_p2",
+	"spec_protocol",
+	"spec_schema",
+	"spec_session",
+	"spec_sourcemap",
+	"spec_state",
+	"spec_sync",
+	"spec_var",
+	"spec_watch",
 }) do
 	print("# " .. spec)
 	dofile(here .. "/" .. spec .. ".lua")

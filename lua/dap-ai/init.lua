@@ -10,7 +10,13 @@
 
 local Context = require("dap-ai.context")
 local Tools = require("dap-ai.tools")
-local util = require("dap-ui.util")
+local function schedule(fn)
+	if vim and vim.in_fast_event and vim.in_fast_event() then
+		vim.schedule(fn)
+	else
+		fn()
+	end
+end
 
 local M = {}
 
@@ -225,7 +231,7 @@ function M.commands()
 		local sub, rest = cmd.args:match("^(%S*)%s*(.*)$")
 		if sub == "" or sub == "context" then
 			M.context({ output = nil }, function(text)
-				util.schedule(function()
+				schedule(function()
 					print(text)
 				end)
 			end)
