@@ -230,6 +230,8 @@ require("dap-core").register_breakpoint_kind("assert", {
 
 See `examples/assert-kind/` for a full example. Breakpoint persistence saves each descriptor's `persist` whitelisted fields plus a source anchor (line text and neighboring lines) so breakpoints relocate correctly after code edits/insertions; they are restored per project on restart (restored location breakpoints start as `pending`, then sync to the adapter). `hit_count` is updated from `hitBreakpointIds`.
 
+Snapshots also carry runtime-only fields: `instances` (locations resolved by the adapter; multiple for same-name function breakpoints) and `last_hit` (adapter id and top-frame location of the current stop, cleared on continue). These are never persisted.
+
 ## Watches
 
 Watches live in core (evaluated at the selected frame, survive sessions, readable/writable by AI): `dap.add_watch(expr)`, `dap.watches()`, `dap.refresh_watches(opts, cb)`. They refresh automatically on `session.stopped` and reset results on resume/exit. Evaluation needs a frame: select a frame in the UI, or pass `frame_id` explicitly (`refresh_watches{frame_id=...}`).

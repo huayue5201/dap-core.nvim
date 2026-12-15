@@ -280,6 +280,16 @@ function Sync:_send(group, scope_key, entries, session, cb)
 					session_id = session and session.id or nil,
 					adapter_id = el.id,
 				})
+				if (type(el.source) == "table" and el.source.path) or el.line ~= nil then
+					self.store:add_instance(e.bp.id, {
+						session_id = session and session.id or nil,
+						adapter_id = el.id,
+						source = el.source,
+						line = el.line,
+						verified = status == "verified",
+						message = el.message,
+					})
+				end
 				if e.kind.decode then
 					e.kind.decode(el, e.bp)
 				end
@@ -289,6 +299,23 @@ function Sync:_send(group, scope_key, entries, session, cb)
 				self.store:set_status(e.bp.id, "pending", "adapter returned no breakpoint entry", {
 					session_id = session and session.id or nil,
 				})
+			end
+		end
+		-- 只有一个请求项、adapter 却返回了多个位置（多 location 的函数断点响应）：
+		-- 额外项都挂到同一个逻辑断点上作为 instances。
+		if #order == 1 then
+			for i = #order + 1, #elements do
+				local el = elements[i]
+				if type(el) == "table" and ((type(el.source) == "table" and el.source.path) or el.line ~= nil) then
+					self.store:add_instance(order[1].bp.id, {
+						session_id = session and session.id or nil,
+						adapter_id = el.id,
+						source = el.source,
+						line = el.line,
+						verified = el.verified == true,
+						message = el.message,
+					})
+				end
 			end
 		end
 		if self.bus then

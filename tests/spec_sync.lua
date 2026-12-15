@@ -128,6 +128,25 @@ describe("sync", function()
 		assert_eq("rejected", store2:get(b.id).status)
 	end)
 
+	it("stores extra locations returned for a single function breakpoint", function()
+		local store, sync, session = setup()
+		local bp = store:add("function", { name = "foo" })
+		session.request = function(self, command, args, cb)
+			table.insert(self.requests, { command = command, args = args })
+			cb(nil, {
+				breakpoints = {
+					{ verified = true, id = 7, source = { path = "/a.c" }, line = 3 },
+					{ verified = true, id = 8, source = { path = "/b.c" }, line = 9 },
+				},
+			})
+		end
+		sync:flush_now(function() end)
+		local got = store:get(bp.id)
+		assert_eq("verified", got.status)
+		assert_eq(2, #got.instances)
+		assert_eq("/b.c", got.instances[2].source.path)
+	end)
+
 	it("keeps user intent on request failure", function()
 		local store, sync = setup({ fail = true })
 		local bp = store:add("function", { name = "f" })

@@ -89,6 +89,8 @@ function Store:add(kind, payload, opts)
 		adapter_id = opts.adapter_id,
 		session_id = opts.session_id,
 		sessions = {}, -- session_id -> { status, message, adapter_id }（多会话时各会话自己的答复）
+		-- 运行期由 adapter 解析出的位置（函数断点可能对应多个同名函数/位置；不持久化）
+		instances = {},
 		anchor = opts.anchor,
 		created_at = opts.created_at,
 		updated_at = opts.updated_at,
@@ -122,6 +124,11 @@ function Store:hit(adapter_ids, opts)
 				return true
 			end
 		end
+		for _, it in ipairs(bp.instances or {}) do
+			if it.adapter_id == id then
+				return true
+			end
+		end
 		return false
 	end
 	local hit = {}
@@ -140,6 +147,11 @@ function Store:hit(adapter_ids, opts)
 		end
 		if found then
 			found.hit_count = (found.hit_count or 0) + 1
+			found.last_hit = {
+				adapter_id = id,
+				session_id = opts.session_id,
+				at = os.time(),
+			}
 			-- 被命中的断点一定是已绑定：adapter 可能只说 provisional/unbound 而不再发事件
 			if opts.session_id then
 				self:set_status(found.id, "verified", nil, {
@@ -154,6 +166,95 @@ function Store:hit(adapter_ids, opts)
 		end
 	end
 	return hit
+end
+
+--- 记录/更新断点在 adapter 侧解析出的一个位置实例（函数断点同名多位置等）。
+--- 仅运行期信息，不持久化。
+---@param id string breakpoint id
+---@param inst table { session_id?, adapter_id?, source?, line?, verified?, message? }
+function Store:add_instance(id, inst)
+	local bp = self._by_id[id]
+	if not bp or type(inst) ~= "table" then
+		return nil
+	end
+	bp.instances = bp.instances or {}
+	local function same(it)
+		if inst.adapter_id ~= nil and it.adapter_id ~= nil then
+			return it.adapter_id == inst.adapter_id
+		end
+		local ap = type(it.source) == "table" and it.source.path or nil
+		local bp_path = type(inst.source) == "table" and inst.source.path or nil
+		return ap == bp_path and it.line == inst.line and it.session_id == inst.session_id
+	end
+	local found
+	for _, it in ipairs(bp.instances) do
+		if same(it) then
+			found = it
+			break
+		end
+	end
+	if found then
+		found.session_id = inst.session_id or found.session_id
+		found.adapter_id = inst.adapter_id or found.adapter_id
+		found.source = inst.source or found.source
+		found.line = inst.line or found.line
+		found.verified = inst.verified
+		found.message = inst.message
+	else
+		table.insert(bp.instances, {
+			session_id = inst.session_id,
+			adapter_id = inst.adapter_id,
+			source = inst.source,
+			line = inst.line,
+			verified = inst.verified,
+			message = inst.message,
+		})
+	end
+	bp.updated_at = os.time()
+	self:_bump(bp.kind, "breakpoint.runtime", bp)
+	return bp
+end
+
+--- 把本次停住时的栈顶位置写入命中记录（UI 显示 "last hit at path:line"）。
+function Store:set_hit_location(session_id, frame)
+	if type(frame) ~= "table" then
+		return 0
+	end
+	local count = 0
+	for _, bp in pairs(self._by_id) do
+		local lh = bp.last_hit
+		if lh and (session_id == nil or lh.session_id == session_id) then
+			if type(frame.source) == "table" and frame.source.path then
+				lh.path = frame.source.path
+			end
+			lh.line = frame.line
+			lh.name = frame.name
+			if lh.adapter_id ~= nil then
+				for _, it in ipairs(bp.instances or {}) do
+					if it.adapter_id == lh.adapter_id then
+						it.last_hit = true
+					end
+				end
+			end
+			count = count + 1
+			self:_bump(bp.kind, "breakpoint.runtime", bp)
+		end
+	end
+	return count
+end
+
+--- 继续运行/会话结束时清掉 last_hit 标记（instances 保留到会话结束/下次协商）。
+function Store:clear_last_hit(session_id)
+	for _, bp in pairs(self._by_id) do
+		local lh = bp.last_hit
+		if lh and (session_id == nil or lh.session_id == session_id) then
+			bp.last_hit = nil
+			for _, it in ipairs(bp.instances or {}) do
+				it.last_hit = nil
+			end
+			self:_bump(bp.kind, "breakpoint.runtime", bp)
+		end
+	end
 end
 
 function Store:_same(bp, payload)
@@ -369,6 +470,15 @@ function Store:reconcile(el, opts)
 				found = bp
 				break
 			end
+			for _, it in ipairs(bp.instances or {}) do
+				if it.adapter_id == el.id then
+					found = bp
+					break
+				end
+			end
+			if found then
+				break
+			end
 		end
 	end
 	if not found and type(el.source) == "table" and el.source.path and el.line then
@@ -387,6 +497,16 @@ function Store:reconcile(el, opts)
 	end
 	if el.id ~= nil then
 		found.adapter_id = el.id
+	end
+	if (type(el.source) == "table" and el.source.path) or el.line ~= nil then
+		self:add_instance(found.id, {
+			session_id = opts.session_id,
+			adapter_id = el.id,
+			source = el.source,
+			line = el.line,
+			verified = el.verified == true,
+			message = el.message,
+		})
 	end
 	found.message = el.message
 	found.updated_at = os.time()

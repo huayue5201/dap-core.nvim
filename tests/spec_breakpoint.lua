@@ -225,3 +225,76 @@ describe("Store:patch", function()
 		assert_true(err ~= nil)
 	end)
 end)
+
+describe("breakpoint instances (multi-location / function)", function()
+	local function store_with_bus()
+		local bus = {
+			events = {},
+			emit = function(self, ev, payload)
+				table.insert(self.events, { ev = ev, payload = payload })
+			end,
+		}
+		local reg = registry()
+		local s = Store.new({ registry = reg, bus = bus })
+		return s, bus
+	end
+
+	it("add_instance dedupes by adapter_id and updates location", function()
+		local s = store_with_bus()
+		local bp = s:add("function", { name = "foo" })
+		s:add_instance(
+			bp.id,
+			{ session_id = "s1", adapter_id = 11, source = { path = "/a.c" }, line = 3, verified = true }
+		)
+		s:add_instance(
+			bp.id,
+			{ session_id = "s1", adapter_id = 12, source = { path = "/b.c" }, line = 8, verified = true }
+		)
+		s:add_instance(
+			bp.id,
+			{ session_id = "s1", adapter_id = 11, source = { path = "/a.c" }, line = 4, verified = true }
+		)
+		local got = s:get(bp.id)
+		assert_eq(2, #got.instances)
+		assert_eq(4, got.instances[1].line)
+		assert_eq("/b.c", got.instances[2].source.path)
+	end)
+
+	it("hit matches instance adapter ids and records last_hit location", function()
+		local s = store_with_bus()
+		local bp = s:add("function", { name = "foo" })
+		s:add_instance(
+			bp.id,
+			{ session_id = "s1", adapter_id = 22, source = { path = "/a.c" }, line = 5, verified = true }
+		)
+		local hits = s:hit({ 22 }, { session_id = "s1" })
+		assert_eq(1, #hits)
+		assert_eq(1, s:get(bp.id).hit_count)
+		assert_eq("s1", s:get(bp.id).last_hit.session_id)
+		assert_eq(22, s:get(bp.id).last_hit.adapter_id)
+		local n = s:set_hit_location("s1", { source = { path = "/a.c" }, line = 5, name = "foo" })
+		assert_eq(1, n)
+		local lh = s:get(bp.id).last_hit
+		assert_eq("/a.c", lh.path)
+		assert_eq(5, lh.line)
+		assert_true(s:get(bp.id).instances[1].last_hit)
+		s:clear_last_hit("s1")
+		assert_eq(nil, s:get(bp.id).last_hit)
+		assert_eq(nil, s:get(bp.id).instances[1].last_hit)
+	end)
+
+	it("reconcile finds breakpoint by instance adapter id", function()
+		local s = store_with_bus()
+		local bp = s:add("function", { name = "foo" })
+		s:add_instance(
+			bp.id,
+			{ session_id = "s1", adapter_id = 33, source = { path = "/a.c" }, line = 1, verified = true }
+		)
+		local found = s:reconcile(
+			{ id = 33, verified = true, source = { path = "/a.c" }, line = 7 },
+			{ session_id = "s1" }
+		)
+		assert_eq(bp.id, found.id)
+		assert_eq(7, s:get(bp.id).instances[1].line)
+	end)
+end)

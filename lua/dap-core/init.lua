@@ -315,7 +315,7 @@ function M.setup(opts)
 	-- adapter 的断点反馈写回唯一真值（UI 只读 snapshot，不自己维护 verified）。
 	-- 注意：breakpoint.updated 不是意图变化，sync 的 dirty 订阅已排除它。
 	bus:on("session.breakpoint", function(p)
-		bps.store:reconcile(p.breakpoint, { reason = p.reason })
+		bps.store:reconcile(p.breakpoint, { reason = p.reason, session_id = p.session_id })
 	end)
 
 	-- 断点变更 → 标脏。只订阅"意图变化"事件，不订阅 breakpoint.status，
@@ -354,13 +354,40 @@ function M.setup(opts)
 		end)
 	end
 
-	-- 命中次数：stopped 事件里的 hitBreakpointIds 记回 store（UI 断点行显示 ×N）
+	-- 命中次数：stopped 事件里的 hitBreakpointIds 记回 store（UI 断点行显示 ×N）。
+	-- 随后取栈顶帧补上命中位置（函数断点等没有源码位置的断点，UI 用 last hit 显示）。
 	bus:on("session.stopped", function(p)
 		local bps = ctx.breakpoints
 		if bps and type(p.hit_breakpoint_ids) == "table" and #p.hit_breakpoint_ids > 0 then
-			bps.store:hit(p.hit_breakpoint_ids, { session_id = p.session_id })
+			local hits = bps.store:hit(p.hit_breakpoint_ids, { session_id = p.session_id })
+			local target = sessions[p.session_id] or session
+			if #hits > 0 and target and p.thread_id then
+				target:stack_trace(p.thread_id, function(err, frames)
+					if err or type(frames) ~= "table" then
+						return
+					end
+					local top = frames[1]
+					if not top then
+						return
+					end
+					env_mod.get().schedule(function()
+						bps.store:set_hit_location(p.session_id, {
+							source = top.source,
+							line = top.line,
+							name = top.name,
+						})
+					end)
+				end)
+			end
 		end
 	end)
+	for _, ev in ipairs({ "session.continued", "session.exited", "session.terminated" }) do
+		bus:on(ev, function(p)
+			if ctx.breakpoints and ctx.breakpoints.store then
+				ctx.breakpoints.store:clear_last_hit(p and p.session_id)
+			end
+		end)
+	end
 
 	-- 一次性断点（运行到光标）：DAP 没有临时断点，所以命中/任意停住后由 core 回收，
 	-- 否则用户会在列表里看到一个自己没设过的断点，而且下次运行还会停。

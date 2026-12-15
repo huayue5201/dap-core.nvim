@@ -231,6 +231,8 @@ require("dap-core").register_breakpoint_kind("assert", {
 
 完整示例见 `examples/assert-kind/`。断点持久化会自动保存各描述符 `persist` 白名单字段，并附加源码锚点（所在行文本与前后行）以在代码修改/插删行后重新定位到正确行；重启 Neovim 后按项目恢复，位置型断点恢复后为 `pending`，会话启动后同步给 adapter。命中次数 `hit_count` 由 `hitBreakpointIds` 回写。
 
+断点快照里还会带有运行期字段：`instances`（adapter 解析出的位置，函数断点同名多位置时可有多个）、`last_hit`（本次停住命中的 adapter id 与栈顶位置，继续运行后清除）；这些字段不落盘。
+
 ## 监视表达式
 
 监视归 core（按选中帧求值、跨会话、AI 可读写）：`dap.add_watch(expr)`、`dap.watches()`、`dap.refresh_watches(opts, cb)`；`session.stopped` 时自动刷新，恢复/结束时清空结果。注意按帧求值：需要先选中帧（UI 的"选中帧"或 `session.focus`；`refresh_watches{frame_id=...}` 可显式指定）。
