@@ -116,7 +116,72 @@ local function frame_id(core, cb)
 	end)
 end
 
+-- 当前悬停浮窗状态：{ win, buf, source_win, source_pos, expr, core }
+local state = nil
+
+local function win_valid(w)
+	return type(w) == "number" and vim.api.nvim_win_is_valid(w)
+end
+
+local function close_float(refocus)
+	local st = state
+	state = nil
+	if not st then
+		return
+	end
+	if st.buf and vim.api.nvim_buf_is_valid(st.buf) then
+		pcall(vim.bo[st.buf].modifiable, true)
+	end
+	if win_valid(st.win) then
+		pcall(vim.api.nvim_win_close, st.win, true)
+	end
+	if refocus and st.source_win and win_valid(st.source_win) then
+		pcall(vim.api.nvim_set_current_win, st.source_win)
+	end
+end
+
+--- 关闭悬停浮窗（程序继续/结束时调用）。
+function M.close()
+	if vim.in_fast_event() then
+		util.schedule(function()
+			close_float(false)
+		end)
+		return
+	end
+	close_float(false)
+end
+
+local function attach_float_keys(buf, source_win)
+	local function close_back()
+		close_float(true)
+	end
+	vim.keymap.set("n", "q", close_back, { buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" })
+	vim.keymap.set(
+		"n",
+		"<Esc>",
+		close_back,
+		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" }
+	)
+	vim.keymap.set("n", "K", close_back, { buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" })
+	local function leave()
+		if source_win and win_valid(source_win) then
+			pcall(vim.api.nvim_set_current_win, source_win)
+		end
+	end
+	-- 离开浮窗（例如按 <C-w>w、鼠标点击源码）时清掉状态，避免下次 K 误判
+	vim.api.nvim_create_autocmd("WinLeave", {
+		buffer = buf,
+		callback = function()
+			if state and state.win == vim.api.nvim_get_current_win() then
+				state = nil
+			end
+		end,
+	})
+	return leave
+end
+
 --- 求值光标下的表达式，结果放进浮窗。
+--- 第一次 K：求值并显示；同一位置再按 K：把焦点移进浮窗；浮窗里 q/Esc/K 关闭回到源码窗。
 ---@param opts { core:table, expression:string?, enabled:boolean? }
 ---@return boolean
 function M.hover(opts)
@@ -151,6 +216,8 @@ function M.hover(opts)
 			return false
 		end
 	end
+	local source_win = vim.api.nvim_get_current_win()
+	local cur_pos = vim.api.nvim_win_get_cursor(source_win)
 	local expr = opts.expression
 	if not expr or expr == "" then
 		expr = M.expression_from()
@@ -160,18 +227,54 @@ function M.hover(opts)
 		return false
 	end
 
+	-- 已有浮窗：同位置再按 K 把焦点移进浮窗；位置/表达式变了则关掉旧的重新求值
+	if state and win_valid(state.win) then
+		if
+			state.expr == expr
+			and state.source_win == source_win
+			and state.source_pos
+			and state.source_pos[1] == cur_pos[1]
+			and state.source_pos[2] == cur_pos[2]
+		then
+			pcall(vim.api.nvim_set_current_win, state.win)
+			return true
+		end
+		close_float(false)
+	end
+
+	local request_pos = { cur_pos[1], cur_pos[2] }
 	frame_id(core, function(fid)
 		core.query("evaluate", { expression = expr, frame_id = fid, context = "hover" }, function(err, body)
 			local lines = M.lines(expr, err, body)
 			vim.schedule(function()
+				close_float(false)
 				local width = 0
 				for _, l in ipairs(lines) do
 					width = math.max(width, vim.fn.strdisplaywidth(l))
 				end
-				vim.lsp.util.open_floating_preview(lines, "plaintext", {
+				local buf, win = vim.lsp.util.open_floating_preview(lines, "plaintext", {
 					border = "rounded",
 					max_width = math.max(20, math.min(width + 2, 100)),
 				})
+				if not win and buf then
+					for _, w in ipairs(vim.api.nvim_list_wins()) do
+						if vim.api.nvim_win_get_buf(w) == buf then
+							win = w
+							break
+						end
+					end
+				end
+				if buf then
+					state = {
+						win = win,
+						buf = buf,
+						source_win = source_win,
+						source_pos = request_pos,
+						expr = expr,
+						core = core,
+					}
+					attach_float_keys(buf, source_win)
+				end
 			end)
 		end)
 	end)

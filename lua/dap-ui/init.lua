@@ -228,6 +228,7 @@ local function subscribe()
 	end)
 
 	on("session.stopped", function(payload)
+		hover.close()
 		if cfg.stopped.enabled then
 			stopped.on_stopped(c, payload, cfg.stopped)
 		end
@@ -270,6 +271,7 @@ local function subscribe()
 			if ev == "session.continued" or ev == "session.exited" then
 				stopped.clear()
 				inline.clear()
+				hover.close()
 				if ev == "session.exited" then
 					local code = payload and payload.exit_code
 					util.schedule(function()
@@ -283,6 +285,7 @@ local function subscribe()
 			elseif ev == "session.terminated" or ev == "session.closed" then
 				stopped.clear()
 				inline.clear()
+				hover.close()
 				M.refresh()
 			end
 			if panel then

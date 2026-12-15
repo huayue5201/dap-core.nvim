@@ -90,7 +90,7 @@ vim.api.nvim_win_set_cursor(0, { return_line, col })
 local floated = ui.hover()
 check(floated, "hover 返回 true")
 
-local float_lines
+local float_lines, float_win
 vim.wait(5000, function()
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		local cfg = vim.api.nvim_win_get_config(win)
@@ -99,6 +99,7 @@ vim.wait(5000, function()
 			local lines = vim.api.nvim_buf_get_lines(fb, 0, -1, false)
 			if table.concat(lines, "\n"):find("a", 1, true) ~= nil then
 				float_lines = lines
+				float_win = win
 				return true
 			end
 		end
@@ -110,12 +111,13 @@ if float_lines then
 	local t = table.concat(float_lines, "\n")
 	check(t:find("a", 1, true) ~= nil, "浮窗显示表达式", t)
 	check(t:find("0", 1, true) ~= nil, "浮窗显示值 0", t)
-	for _, win in ipairs(vim.api.nvim_list_wins()) do
-		if vim.api.nvim_win_get_config(win).relative ~= "" then
-			pcall(vim.api.nvim_win_close, win, true)
-		end
-	end
 end
+-- 再按一次 K：焦点进入浮窗；在浮窗里 q 关闭并回到源码窗
+local source_win = vim.api.nvim_get_current_win()
+ui.hover()
+check(vim.api.nvim_get_current_win() == float_win, "第二次 hover 把焦点移进浮窗")
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("q", true, false, true), "x", false)
+check(vim.api.nvim_get_current_win() == source_win, "浮窗里 q 关闭并回到源码窗口")
 
 -- resume 后行内值清空
 core.session():continue(1)
