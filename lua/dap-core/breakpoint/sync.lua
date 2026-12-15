@@ -280,7 +280,8 @@ function Sync:_send(group, scope_key, entries, session, cb)
 					session_id = session and session.id or nil,
 					adapter_id = el.id,
 				})
-				if (type(el.source) == "table" and el.source.path) or el.line ~= nil then
+				local line_kind = e.bp.kind == "source" or e.bp.kind == "column"
+				if not line_kind and ((type(el.source) == "table" and el.source.path) or el.line ~= nil) then
 					self.store:add_instance(e.bp.id, {
 						session_id = session and session.id or nil,
 						adapter_id = el.id,
@@ -306,7 +307,13 @@ function Sync:_send(group, scope_key, entries, session, cb)
 		if #order == 1 then
 			for i = #order + 1, #elements do
 				local el = elements[i]
-				if type(el) == "table" and ((type(el.source) == "table" and el.source.path) or el.line ~= nil) then
+				local base_kind = order[1].bp.kind
+				if
+					base_kind ~= "source"
+					and base_kind ~= "column"
+					and type(el) == "table"
+					and ((type(el.source) == "table" and el.source.path) or el.line ~= nil)
+				then
 					self.store:add_instance(order[1].bp.id, {
 						session_id = session and session.id or nil,
 						adapter_id = el.id,
