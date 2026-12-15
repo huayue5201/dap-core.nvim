@@ -21,4 +21,19 @@ function M.defer(fn)
 	vim.schedule(fn)
 end
 
+--- Rust 变量/表达式求值失败的常见原因：编译时没带完整调试信息（macOS + 新版 nightly
+--- 默认 debuginfo=line + split-debuginfo=unpacked）。
+function M.eval_hint(msg)
+	if type(msg) ~= "string" then
+		return nil
+	end
+	if
+		msg:find("Expression evaluation in Rust not supported", 1, true)
+		or msg:find("no variable information is available", 1, true)
+	then
+		return 'Rust 调试需要调试信息：在 Cargo.toml 加 [profile.dev] debug = 2 和 split-debuginfo = "packed" 后重新 cargo build'
+	end
+	return nil
+end
+
 return M

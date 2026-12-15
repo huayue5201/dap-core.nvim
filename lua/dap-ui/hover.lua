@@ -79,6 +79,10 @@ function M.lines(expression, err, body)
 	if err then
 		local msg = type(err) == "table" and (err.message or err.kind or vim.inspect(err)) or tostring(err)
 		out[#out + 1] = "✕ " .. tostring(msg):gsub("\r?\n.*", "…")
+		local hint = util.eval_hint(msg)
+		if hint then
+			out[#out + 1] = hint
+		end
 		return out
 	end
 	local value = body and body.result

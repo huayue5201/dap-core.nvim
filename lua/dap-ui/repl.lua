@@ -152,6 +152,10 @@ local function eval_expr(expr, frame_id, on_done)
 				msg = msg .. "（当前会话阶段不允许求值）"
 			end
 			lines = { "✕ " .. msg }
+			local hint = require("dap-ui.util").eval_hint(msg)
+			if hint then
+				lines[#lines + 1] = hint
+			end
 			is_err = true
 		else
 			local text = body and body.result
