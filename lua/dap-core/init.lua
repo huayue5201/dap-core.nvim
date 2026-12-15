@@ -20,7 +20,104 @@ local log = require("dap-core.log")
 
 local M = {}
 
+-- nvim-dap 风格的纯表配置入口：
+--   local dap = require("dap-core")
+--   dap.adapters.python = { type = "executable", command = "python3", args = { "-m", "debugpy.adapter" } }
+--   dap.configurations.python = { { name = "...", type = "python", request = "launch", program = "${file}" } }
+-- 直接赋值即可，不需要 register_adapter / config.add / set_filetype。
+-- 这两张表同时可调用（dap.adapters() / dap.configurations()）以兼容旧 API。
+M.adapters = {}
+M.configurations = {}
+
 local ctx = nil
+
+local util = require("dap-core.util")
+
+--- 把用户直接写进 dap.adapters / dap.configurations 的纯表同步进当前 ctx。
+--- 每次 _ensure 时调用，所以用户随时改表都能生效（类似 nvim-dap 在启动时读表）。
+local function sync_tables(c)
+	for name, def in pairs(M.adapters) do
+		if type(name) == "string" and type(def) == "table" then
+			local norm = Adapters.normalize(name, def)
+			if norm then
+				c.adapters.register(norm)
+			end
+		end
+	end
+
+	local configs = c.configs
+	local prev = c._table_configs or {}
+	local next_names = {}
+	local fts = {}
+
+	local function add_cfg(cfg, ft)
+		if type(cfg) ~= "table" then
+			return nil
+		end
+		local item = util.copy(cfg)
+		if type(item.name) ~= "string" or item.name == "" then
+			item.name = (ft or "config") .. ": " .. tostring(item.type or "launch")
+		end
+		local res = configs:add(item)
+		if res then
+			next_names[res.name] = true
+			return res.name
+		end
+		return nil
+	end
+
+	for key, value in pairs(M.configurations) do
+		if type(key) == "string" then
+			local list = value
+			if type(list) == "table" and not util.is_array(list) and (list.name or list.type) then
+				list = { list }
+			end
+			if type(list) == "table" and util.is_array(list) then
+				local names = {}
+				for _, cfg in ipairs(list) do
+					local nm = add_cfg(cfg, key)
+					if nm then
+						table.insert(names, nm)
+					end
+				end
+				fts[key] = names
+			end
+		elseif type(key) == "number" and type(value) == "table" then
+			add_cfg(value, nil)
+		end
+	end
+
+	-- 删掉上次由表同步进来、现在表里已经没有的配置
+	for name in pairs(prev) do
+		if not next_names[name] then
+			configs:remove(name)
+		end
+	end
+	-- 更新 filetype 隐式绑定（保持表里的顺序）
+	local prev_fts = c._table_fts or {}
+	for ft, names in pairs(fts) do
+		configs:set_filetype_list(ft, names)
+	end
+	for ft in pairs(prev_fts) do
+		if fts[ft] == nil then
+			local list = configs.filetype_lists[ft]
+			if list then
+				local owned = true
+				for _, nm in ipairs(list) do
+					if not prev[nm] then
+						owned = false
+						break
+					end
+				end
+				if owned then
+					configs:set_filetype_list(ft, {})
+				end
+			end
+		end
+	end
+	c._table_configs = next_names
+	c._table_fts = fts
+end
 
 ---@param opts { env:table?, caps:table?, request_timeout:integer?, log:table?, configurations:table[]?, inputs:table?, workspace_folder:string?, file:string? }
 ---@return table ctx
@@ -70,6 +167,18 @@ end
 
 function M.setup(opts)
 	opts = opts or {}
+	-- 声明式入口：setup({ adapters = {...}, configurations = { ft = {...} } })
+	-- 与直接写 dap.adapters / dap.configurations 等价。
+	if type(opts.adapters) == "table" then
+		for k, v in pairs(opts.adapters) do
+			M.adapters[k] = v
+		end
+	end
+	if type(opts.configurations) == "table" and not util.is_array(opts.configurations) then
+		for k, v in pairs(opts.configurations) do
+			M.configurations[k] = v
+		end
+	end
 	-- 重建 store 之前先摘掉旧的断点持久化监听（不保存：旧 store 可能已被替换，保存会把磁盘文件写空）。
 	if ctx ~= nil then
 		local ok_bs, bs = pcall(require, "dap-ext.breakpoint_state")
@@ -349,6 +458,7 @@ function M._ensure()
 	if not ctx then
 		M.setup()
 	end
+	sync_tables(ctx)
 	return ctx
 end
 
@@ -825,18 +935,43 @@ function M.load_breakpoints(path)
 	return c.breakpoints.persist.read(path, c.breakpoints.store, c.breakpoints.registry)
 end
 
---- 已注册的 configuration 列表（给 UI 做 picker；core 不弹窗）
-function M.configurations()
-	return M._ensure().configs:list()
-end
+--- 兼容旧 API：core.configurations() 返回扁平配置列表；
+--- 也可以直接用 core.configurations[filetype] = { ... } 的纯表写法。
+setmetatable(M.configurations, {
+	__call = function(_, filetype)
+		local c = M._ensure()
+		if filetype ~= nil then
+			return c.configs:configurations_for(filetype)
+		end
+		return c.configs:list()
+	end,
+})
 
---- 注册 adapter（transport 解析见 adapters.lua）
+--- 兼容旧 API：core.adapters() 返回 adapter type 名列表；
+--- 也可以直接用 core.adapters.<name> = { ... } 的纯表写法。
+setmetatable(M.adapters, {
+	__call = function()
+		return M._ensure().adapters.list()
+	end,
+})
+
+--- 注册 adapter（机制层；普通用户直接写 core.adapters.<name> = {...} 即可）
 function M.register_adapter(def)
 	return M._ensure().adapters.register(def)
 end
 
-function M.adapters()
-	return M._ensure().adapters.list()
+--- 某个 filetype 下的配置列表（纯配置表）；省略 filetype 时取当前 buffer。
+function M.configurations_for(filetype)
+	local c = M._ensure()
+	local ft = filetype
+	if ft == nil then
+		local env = env_mod.get()
+		ft = env and env.filetype and env.filetype()
+	end
+	if not ft then
+		return {}
+	end
+	return c.configs:configurations_for(ft)
 end
 
 --- 注册一种传输方式（stdio / tcp / spawn_tcp 是内建的）。

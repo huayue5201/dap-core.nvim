@@ -105,8 +105,9 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `query(name, args, cb)` | 只读异步查询（`stack_trace` / `variables` / `evaluate` / `source` / `modules` / `loaded_sources` / `goto_targets` / `step_in_targets` / `completions` / `exception_info` / `disassemble` / `read_memory` / `breakpoint_locations` / `configurations`）；`args.session_id` 指定会话 |
 | `session(id?)` / `sessions()` | 活跃会话 / 所有登记会话（含已 detached 的"上次会话"） |
 | `launch(target, overrides)` | 按名字 / 下标 / 表启动，做变量替换与 adapter 解析 |
-| `configurations()` | 配置列表（给 UI 做 picker；core 自己从不弹窗） |
-| `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来）；core 不内置、不自动注册任何 adapter，示例见 `examples/adapters/`，由用户自己 `register_adapter` |
+| `configurations` / `configurations[ft]` | 纯表：`dap.configurations.<filetype> = { ... }`；`configurations()` 兼容旧 API 返回扁平列表 |
+| `configurations_for(filetype?)` | 某 filetype 下的配置列表（省略则取当前 buffer） |
+| `adapters` / `adapters()` | 纯表：`dap.adapters.<name> = { type = "executable\|server\|spawn_tcp", ... }`；`adapters()` 返回已注册 type 列表 |
 | `register_transport(name, open)` / `transports()` | 传输方式的唯一扩展点：`stdio` / `tcp` / `spawn_tcp` 是内建条目，`websocket` 之类从这里进来 |
 | `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
 | `register_breakpoint_kind(desc)` | 扩展点：新增一种断点类型只需注册描述符（可运行的例子见 `examples/assert-kind/`） |
@@ -253,21 +254,25 @@ vim.cmd("checkhealth dap-core")
 最小配置（复制就能用）：
 
 ```lua
-local core = require("dap-core")
+local dap = require("dap-core")
 local ui = require("dap-ui")
 
-core.setup({
-	configurations = {
-		{ name = "Python: 当前文件", type = "debugpy", request = "launch",
-		  program = "${file}", cwd = "${workspaceFolder}", console = "internalConsole" },
-	},
-})
+-- 和 nvim-dap 一样：纯表，直接赋值；filetype 就是绑定键
+dap.adapters.python = { type = "executable", command = "python3", args = { "-m", "debugpy.adapter" } }
+dap.adapters.delve  = { type = "spawn_tcp", command = "dlv", args = { "dap", "--listen=127.0.0.1:{port}" },
+                        ready_pattern = "DAP server listening" }
+dap.configurations.python = {
+	{ name = "Python: Current File", type = "python", request = "launch",
+	  program = "${file}", cwd = "${workspaceFolder}" },
+}
+
+dap.setup()
 ui.setup({ panel = { auto_open = true } })
 ui.keymaps()  -- <F5> <F9> <F10> <F11> <F10>/<S-F11> <S-F5> <leader>du / dR / dg / dL / dl / dr / ]B / [B
 ```
 
 adapter 描述符和 launch 配置由用户自己管理（与 nvim-dap 的 `dap.adapters.*` / `dap.configurations.*` 一致）：
-`core.setup()` 不会自动注册任何 adapter，`dap-ui.setup()` 也不会自动生成语言配置或读取 launch.json。
+`dap.setup()` 不会自动注册任何 adapter，`dap-ui.setup()` 也不会自动生成语言配置或读取 launch.json。
 `examples/adapters/lua/dap-ext/adapters/` 提供了可直接复制到你自己配置里的示例描述符。
 
 之后：`<F9>` 下断点 → `<F5>`：有 filetype 绑定配置直接启动，否则选配置（或 `:DapCoreUI launch <名字>`）。

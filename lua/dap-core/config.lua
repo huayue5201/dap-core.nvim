@@ -157,7 +157,8 @@ Store.__index = Store
 ---@param opts { configurations:table[]?, inputs:table? }
 function M.store(opts)
 	opts = opts or {}
-	local self = setmetatable({ _list = {}, inputs = {}, defs = {}, compounds = {}, filetypes = {} }, Store)
+	local self =
+		setmetatable({ _list = {}, inputs = {}, defs = {}, compounds = {}, filetypes = {}, filetype_lists = {} }, Store)
 	-- inputs 里既可能是"定义"（{type=..., default=...} / launch.json 的条目），
 	-- 也可能是"已填的值"。定义进 defs（供 UI 追问），值进 inputs（供 ${input:}）。
 	for name, input in pairs(opts.inputs or {}) do
@@ -321,26 +322,60 @@ function Store:set_filetype(filetype, name)
 	end
 	if name == nil or name == "" then
 		self.filetypes[filetype] = nil
+		self.filetype_lists[filetype] = nil
 		return true
 	end
-	if not self:get(name) then
-		return nil,
-			Err.new("unknown_configuration", "no configuration named " .. tostring(name), {
-				name = name,
-				known = self:names(),
-			})
+	return self:set_filetype_list(filetype, { name })
+end
+
+--- 文件类型 → 配置名列表（同一个 filetype 可以有多条配置，启动时给用户选）。
+function Store:set_filetype_list(filetype, names)
+	if type(filetype) ~= "string" or filetype == "" then
+		return nil, Err.new("invalid_filetype", "filetype is required")
 	end
-	self.filetypes[filetype] = name
+	local list = {}
+	for _, name in ipairs(names or {}) do
+		if type(name) == "string" and name ~= "" then
+			if not self:get(name) then
+				return nil,
+					Err.new("unknown_configuration", "no configuration named " .. tostring(name), {
+						name = name,
+						known = self:names(),
+					})
+			end
+			table.insert(list, name)
+		end
+	end
+	if #list == 0 then
+		self.filetypes[filetype] = nil
+		self.filetype_lists[filetype] = nil
+		return true
+	end
+	self.filetypes[filetype] = list[1]
+	self.filetype_lists[filetype] = list
 	return true
+end
+
+---@return table[] configurations
+function Store:configurations_for(filetype)
+	local names = filetype and self.filetype_lists[filetype]
+	if not names then
+		local name = filetype and self.filetypes[filetype]
+		names = name and { name } or {}
+	end
+	local out = {}
+	for _, name in ipairs(names) do
+		local c = self:get(name)
+		if c then
+			table.insert(out, c)
+		end
+	end
+	return out
 end
 
 ---@return table|nil configuration
 function Store:configuration_for(filetype)
-	local name = self.filetypes[filetype]
-	if not name then
-		return nil
-	end
-	return self:get(name)
+	return self:configurations_for(filetype)[1]
 end
 
 function Store:names()

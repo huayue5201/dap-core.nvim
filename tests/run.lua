@@ -127,6 +127,7 @@ for _, spec in ipairs({
 	"spec_sourcemap",
 	"spec_state",
 	"spec_sync",
+	"spec_tables",
 	"spec_var",
 	"spec_watch",
 	"spec_js_debug",

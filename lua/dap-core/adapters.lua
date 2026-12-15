@@ -31,6 +31,51 @@ local CLIENT_KEYS = {
 
 local defs = {}
 
+--- 把 nvim-dap 风格的 adapter 定义（executable/server）或裸 descriptor 归一化成内部描述符。
+--- 纯表写法：
+---   dap.adapters.python = { type = "executable", command = "python3", args = { ... } }
+---   dap.adapters.delve  = { type = "spawn_tcp", command = "dlv", args = { ... }, ready_pattern = ... }
+--- 也接受旧描述符（type 省略或等于 key）：{ command = ..., prepare = ... }
+function M.normalize(name, def)
+	if type(def) ~= "table" then
+		return nil, Err.new("invalid_adapter", "adapter definition must be a table", { type = tostring(name) })
+	end
+	local copy = util.copy(def)
+	local kind = copy.type
+	if kind == "executable" or kind == "server" or kind == "spawn_tcp" then
+		local transport
+		if kind == "executable" then
+			transport = {
+				kind = "stdio",
+				command = copy.command,
+				args = util.copy(copy.args or {}),
+			}
+		elseif kind == "server" then
+			transport = {
+				kind = "tcp",
+				host = copy.host or copy.hostname or "127.0.0.1",
+				port = copy.port,
+			}
+		else
+			transport = {
+				kind = "spawn_tcp",
+				command = copy.command,
+				args = util.copy(copy.args or {}),
+				ready_pattern = copy.ready_pattern,
+				ready_timeout = copy.ready_timeout,
+				cwd = copy.cwd,
+			}
+		end
+		local out = { type = name, transport = transport }
+		for _, k in ipairs({ "aliases", "default_request", "schema", "prepare", "keep", "repl_context" }) do
+			out[k] = copy[k]
+		end
+		return out
+	end
+	copy.type = name
+	return copy
+end
+
 local function validate(def)
 	if type(def) ~= "table" or type(def.type) ~= "string" or def.type == "" then
 		return nil, Err.new("invalid_adapter", "adapter.type is required")
