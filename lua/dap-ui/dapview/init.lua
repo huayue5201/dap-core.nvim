@@ -130,41 +130,41 @@ M.cfg = cfg
 
 local HL_LINKS = {
 	MissingData = { link = "Comment" },
-	FileName = { link = "qfFileName" },
-	LineNumber = { link = "qfLineNr" },
+	FileName = { link = "qfFileName", fallbacks = { "Directory", "Title", "String" } },
+	LineNumber = { link = "qfLineNr", fallbacks = { "Number", "LineNr" } },
 	Separator = { link = "Comment" },
-	Thread = { link = "Tag" },
-	ThreadStopped = { link = "Conditional" },
-	ThreadError = { link = "DiagnosticError" },
-	FrameCurrent = { link = "DiagnosticVirtualTextWarn" },
-	ExceptionFilterEnabled = { link = "DiagnosticOk" },
-	ExceptionFilterDisabled = { link = "DiagnosticError" },
-	Tab = { link = "TabLine" },
+	Thread = { link = "Tag", fallbacks = { "Type", "Function" } },
+	ThreadStopped = { link = "Conditional", fallbacks = { "Special", "Type" } },
+	ThreadError = { link = "DiagnosticError", fallbacks = { "Error" } },
+	FrameCurrent = { link = "DiagnosticVirtualTextWarn", fallbacks = { "Visual" } },
+	ExceptionFilterEnabled = { link = "DiagnosticOk", fallbacks = { "String", "Type" } },
+	ExceptionFilterDisabled = { link = "DiagnosticError", fallbacks = { "Comment", "Error" } },
+	Tab = { link = "TabLine", fallbacks = { "StatusLineNC" } },
 	TabSeparator = { link = "Comment" },
-	TabSelected = { link = "TabLineSel" },
-	TabSelectedSeparator = { link = "TabLineSel" },
-	TabFill = { link = "TabLineFill" },
+	TabSelected = { link = "TabLineSel", fallbacks = { "StatusLine" } },
+	TabSelectedSeparator = { link = "TabLineSel", fallbacks = { "StatusLine" } },
+	TabFill = { link = "TabLineFill", fallbacks = { "StatusLineNC" } },
 	ControlNC = { link = "Comment" },
-	ControlPlay = { link = "Keyword" },
-	ControlPause = { link = "Boolean" },
+	ControlPlay = { link = "Keyword", fallbacks = { "Function" } },
+	ControlPause = { link = "Boolean", fallbacks = { "Constant" } },
 	ControlStepInto = { link = "Function" },
 	ControlStepOut = { link = "Function" },
 	ControlStepOver = { link = "Function" },
 	ControlStepBack = { link = "Function" },
-	ControlRunLast = { link = "Keyword" },
-	ControlTerminate = { link = "DiagnosticError" },
-	ControlDisconnect = { link = "DiagnosticError" },
-	WatchExpr = { link = "Identifier" },
-	WatchError = { link = "DiagnosticError" },
-	WatchPending = { link = "DiagnosticHint" },
-	WatchUpdated = { link = "DiagnosticVirtualTextWarn" },
-	Boolean = { link = "Boolean" },
+	ControlRunLast = { link = "Keyword", fallbacks = { "Function" } },
+	ControlTerminate = { link = "DiagnosticError", fallbacks = { "Error" } },
+	ControlDisconnect = { link = "DiagnosticError", fallbacks = { "Error" } },
+	WatchExpr = { link = "Identifier", fallbacks = { "Type", "Function" } },
+	WatchError = { link = "DiagnosticError", fallbacks = { "Error" } },
+	WatchPending = { link = "DiagnosticHint", fallbacks = { "Comment" } },
+	WatchUpdated = { link = "DiagnosticVirtualTextWarn", fallbacks = { "WarningMsg" } },
+	Boolean = { link = "Boolean", fallbacks = { "Constant" } },
 	String = { link = "String" },
 	Number = { link = "Number" },
-	Float = { link = "Float" },
+	Float = { link = "Float", fallbacks = { "Number" } },
 	Function = { link = "Function" },
-	Constant = { link = "Constant" },
-	VirtualText = { link = "NonText" },
+	Constant = { link = "Constant", fallbacks = { "Number", "Type" } },
+	VirtualText = { link = "NonText", fallbacks = { "Comment" } },
 }
 
 local TYPE_HL = {
@@ -204,16 +204,55 @@ local function normalize_hl_def(def)
 	return def
 end
 
+--- 某个高亮组解析后是否"看得见"（有颜色/样式，且不与 Normal 前景同色导致隐没）。
+local function hl_is_visible(name)
+	local ok, h = pcall(vim.api.nvim_get_hl, 0, { name = name })
+	if not ok or type(h) ~= "table" then
+		return false
+	end
+	local has_color = h.fg or h.bg or h.sp or h.bold or h.italic or h.underline or h.undercurl or h.reverse or h.strikethrough
+	if not has_color and h.cterm then
+		has_color = h.cterm.fg or h.cterm.bg or h.cterm.bold or h.cterm.italic or h.cterm.underline
+	end
+	if not has_color then
+		return false
+	end
+	-- 前景与 Normal 完全相同、又没有任何其它属性（例如 colorscheme 把 Identifier 设成 Normal 色）时视为不可见
+	if h.fg and not (h.bg or h.bold or h.italic or h.underline or h.undercurl or h.reverse or h.strikethrough) then
+		local okn, normal = pcall(vim.api.nvim_get_hl, 0, { name = "Normal" })
+		if okn and type(normal) == "table" and normal.fg == h.fg then
+			return false
+		end
+	end
+	return true
+end
+
+--- 为一个逻辑高亮挑一个当前 colorscheme 下真正有颜色的目标组（首选 link，其次 fallback 链）。
+local function pick_hl_target(name, spec)
+	local candidates = { spec.link }
+	for _, fb in ipairs(spec.fallbacks or {}) do
+		candidates[#candidates + 1] = fb
+	end
+	for _, c in ipairs(candidates) do
+		if type(c) == "string" and c ~= "" and hl_is_visible(c) then
+			return c
+		end
+	end
+	return spec.link
+end
+
 --- 定义 DapView* 高亮组；explicit 可覆盖任意逻辑名（HL_LINKS 的 key）或完整组名。
-local function define_hl(explicit)
+local function define_hl(explicit, force)
 	for name, spec in pairs(HL_LINKS) do
-		vim.api.nvim_set_hl(0, "DapView" .. name, { default = true, link = spec.link })
+		local target = pick_hl_target(name, spec)
+		if force then
+			vim.api.nvim_set_hl(0, "DapView" .. name, { link = target })
+		else
+			vim.api.nvim_set_hl(0, "DapView" .. name, { default = true, link = target })
+		end
 	end
 	for key, def in pairs(explicit or {}) do
 		local group = HL_LINKS[key] and ("DapView" .. key) or key
-		if group:sub(1, 1) ~= "D" or group:sub(1, 7) ~= "DapView" then
-			group = "DapView" .. group
-		end
 		vim.api.nvim_set_hl(0, group, normalize_hl_def(def))
 	end
 end
@@ -2114,6 +2153,16 @@ function M.setup(opts, core)
 	end
 	if vim and vim.api then
 		define_hl(cfg.highlights)
+		local ok, augroup = pcall(vim.api.nvim_create_augroup, "dap-ui-dapview-highlights", { clear = true })
+		if ok then
+			vim.api.nvim_create_autocmd("ColorScheme", {
+				group = augroup,
+				callback = function()
+					define_hl(cfg.highlights, true)
+				end,
+				desc = "dap-view: 跟随 colorscheme 重算高亮回退",
+			})
+		end
 	end
 	if opts.icons then
 		deep_merge(cfg.icons, opts.icons)
