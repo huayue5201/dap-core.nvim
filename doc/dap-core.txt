@@ -173,6 +173,11 @@ launch.json：`require("dap-ext.launchjson")` 支持注释与尾逗号、compoun
 
   * adapter 描述符不内置于插件：示例在 examples/adapters/，复制到自己的配置
     后调用 core.register_adapter() / require("dap-ext.adapters").install()
+  * 可选约定：require("dap-ext.adapters_dir").load() 扫描 runtimepath 的
+    dap/*.lua（配置根目录的 dap/ 文件夹），每个文件返回
+    { adapters = {名字=定义}, configurations = {filetype={配置...}},
+      setup = function(dap) ... end }，按 filetype 合并进 core.adapters /
+    core.configurations（同名配置覆盖）；core.setup() 不自动调用
   * core.setup() 与 dap-ui.setup() 都不会自动注册 adapter 或生成语言配置
   * 项目 .vscode/launch.json 需显式调用 dap-ui.load_launch_json()
     （或 :DapCoreUI discover）

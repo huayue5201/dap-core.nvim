@@ -104,6 +104,7 @@ require("dap-core.env").configure({
 })
 
 for _, spec in ipairs({
+	"spec_adapters_dir",
 	"spec_ai_context",
 	"spec_ai_tools",
 	"spec_anchor",

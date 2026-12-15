@@ -515,6 +515,34 @@ require("dap-ext.from_package").register(core, "/path/to/ext/package.json", {
 	command = "node", args = { "/path/to/ext/out/debugAdapter.js" },
 })
 ```
+
+**一键一个适配器文件（类似 `lsp/`）**：可选的 `dap-ext.adapters_dir` 扫描 runtimepath 里的
+`dap/*.lua`（通常是配置根目录下的 `dap/` 文件夹），按文件名排序加载，把每个文件返回的
+`adapters` / `configurations` 合并进 `core.adapters` / `core.configurations`：
+
+```lua
+-- nvim/dap/python.lua
+return {
+	adapters = {
+		debugpy = { type = "executable", command = { "python3", "python" }, args = { "-m", "debugpy.adapter" } },
+	},
+	configurations = {
+		python = {
+			{ name = "Python: Current File", type = "debugpy", request = "launch", program = "${file}" },
+		},
+	},
+	-- setup = function(dap) ... end,  -- 可选：需要注册动态逻辑时
+}
+```
+
+```lua
+local dap = require("dap-core")
+require("dap-ext.adapters_dir").load()  -- core 不自动加载，由用户显式调用
+dap.setup()
+```
+
+同一 filetype 的多个文件会合并（同名 `name` 覆盖）；core 本身不读文件系统，这个约定是
+`dap-ext` 的可选层。
 ## 配置文件：launch.json 与字段契约
 
 DAP 规范**不定义**配置文件格式（`LaunchRequestArguments` 只说"Additional attributes are
