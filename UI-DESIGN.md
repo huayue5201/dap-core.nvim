@@ -393,3 +393,14 @@ AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply
 `Tab`/`<S-Tab>` 切字段、`<Up>`/`<Down>` 翻历史、`<C-s>`/普通模式 `<CR>` 提交、`<Esc>`/`q` 取消、
 `<Space>` 切换 bool/multi。API：`prompt.open{fields,values,title,on_submit,on_cancel}`，
 测试辅助：`prompt.set_field(key, v)` / `prompt.field_value(key)` / `prompt.focus(i)`。
+
+### 可配置项（图标 / 颜色 / 高亮）
+
+- `signs.icons`（状态符号）/ `signs.icons.kinds`（按类型符号）、`signs.priority`。
+- `signs.highlights`：逻辑名 → `"#rrggbb"` / `{ fg=... }` / `{ link="Group" }`；
+  支持 `verified/pending/rejected/error/unsupported/disabled/count/vtext/line/kind_*`，也可直接写 `DapCore*` 组名。
+- `signs.line_highlight`：断点行高亮（`true` 或 `{ enabled, hl, priority }`，通过 extmark `line_hl_group`）。
+- `signs.vtext`：行尾条件/命中/日志前缀、截断长度、合并计数格式（`enabled=false` 关闭）。
+- `stopped.highlight` / `stopped.hl_group` / `stopped.priority`：停住行高亮颜色与优先级。
+- `dapview.icons` / `dapview.highlights`（逻辑名或 `DapView*` 组名）/ `dapview.windows` / `dapview.winbar`。
+- 默认高亮都用 `default = true` 定义，`:hi` 先把用户颜色放进去不会被覆盖；setup 里显式传的强制生效。

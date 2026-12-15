@@ -144,6 +144,59 @@ core.apply({ type = "breakpoint.patch", id = bp.id, payload = { condition = "x >
 `session.event.<name>` `breakpoint.added/updated/removed/cleared`
 `sync.sent/done/failed`。
 
+
+## 配置项（图标 / 颜色 / 高亮）
+
+`require("dap-ui").setup{...}` 可配的常用项：
+
+```lua
+require("dap-ui").setup({
+  layout = "dapview", -- "dapview" | "split" | "panel"
+  signs = {
+    enabled = true,          -- 是否渲染断点 sign
+    load_buffers = false,    -- 是否为断点文件强制 bufload
+    -- 状态图标（必须 1-2 个显示宽度）
+    icons = {
+      verified = "●", pending = "◐", rejected = "✕", error = "!",
+      unsupported = "⊘", disabled = "○",
+      -- 按断点类型的图标（同一行只有该类型时覆盖状态图标）
+      kinds = { column = "▏", ["function"] = "ƒ", data = "◆", instruction = "⌁", exception = "!" },
+    },
+    -- 优先级（数字越大越优先）
+    priority = { verified = 20, pending = 10, rejected = 30, error = 40, unsupported = 50, disabled = 5 },
+    -- 颜色：值可以是 "#rrggbb"、{ fg = "#..." } 或 { link = "Group" }
+    highlights = {
+      verified = "#98c379", pending = "#e5c07b", rejected = "#e06c75",
+      error = "#e06c75", unsupported = "#7f8c8d", disabled = "#5c6370",
+      count = { fg = "#7f8c8d" }, vtext = { link = "Comment" },
+      line = { bg = "#2d3340" }, -- 断点行高亮（需开启 line_highlight）
+      kind_column = "#98c379", kind_function = "#56b6c2", kind_data = "#c678dd",
+      kind_instruction = "#d19a66", kind_exception = "#e5c07b",
+    },
+    line_highlight = true, -- true | false | { enabled = true, hl = "DapCoreBreakpointLine", priority = 10 }
+    -- 行尾虚拟文本
+    vtext = {
+      enabled = true,
+      cond_prefix = "cond: ", hit_prefix = "hit: ", log_prefix = "log: ",
+      cond_max = 32, hit_max = 16, log_max = 32,
+      count_format = "×%d",
+    },
+  },
+  stopped = { -- 停住行高亮
+    enabled = true, jump = false,
+    hl_group = "DapCoreStoppedLine",
+    highlight = { bg = "#3a3f4b" }, -- "#rrggbb" / { bg = ... } / false（关闭）
+    priority = 200,
+  },
+  dapview = {
+    icons = { breakpoint = "●", pending = "", disabled = "", expanded = "󰅀 ", collapsed = "󰅂 " },
+    highlights = { FileName = "#c8c8c8", TabSelected = "TabLineSel", FrameCurrent = { fg = "#e5c07b" } },
+    windows = { position = "below", size = 0.25 },
+    winbar = { show = true, default_section = "watches", show_keymap_hints = true },
+  },
+})
+```
+
 ## 配置与 adapter
 
 `core` 只做 launch.json 的**语义**那一半（变量、覆盖、按名字选），不做文件格式那一半

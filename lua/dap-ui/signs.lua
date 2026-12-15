@@ -26,8 +26,93 @@ local function namespace()
 	return ns
 end
 
+local LOGICAL_HL = {
+	verified = "DapCoreBreakpointVerified",
+	pending = "DapCoreBreakpointPending",
+	rejected = "DapCoreBreakpointRejected",
+	error = "DapCoreBreakpointError",
+	unsupported = "DapCoreBreakpointUnsupported",
+	disabled = "DapCoreBreakpointDisabled",
+	count = "DapCoreBreakpointCount",
+	vtext = "DapCoreBreakpointVText",
+	line = "DapCoreBreakpointLine",
+	kind_column = "DapCoreBreakpointKindColumn",
+	kind_function = "DapCoreBreakpointKindFunction",
+	kind_data = "DapCoreBreakpointKindData",
+	kind_instruction = "DapCoreBreakpointKindInstruction",
+	kind_exception = "DapCoreBreakpointKindException",
+}
+
+local DEFAULTS = {
+	DapCoreBreakpointVerified = { fg = "#98c379" },
+	DapCoreBreakpointPending = { fg = "#e5c07b" },
+	DapCoreBreakpointRejected = { fg = "#e06c75" },
+	DapCoreBreakpointError = { fg = "#e06c75", bold = true },
+	DapCoreBreakpointUnsupported = { fg = "#7f8c8d" },
+	DapCoreBreakpointDisabled = { fg = "#5c6370" },
+	DapCoreBreakpointCount = { fg = "#7f8c8d" },
+	DapCoreBreakpointVText = { link = "Comment" },
+	DapCoreBreakpointLine = { link = "Visual" },
+	DapCoreBreakpointKindColumn = { fg = "#98c379" },
+	DapCoreBreakpointKindFunction = { fg = "#56b6c2" },
+	DapCoreBreakpointKindData = { fg = "#c678dd" },
+	DapCoreBreakpointKindInstruction = { fg = "#d19a66" },
+	DapCoreBreakpointKindException = { fg = "#e5c07b" },
+}
+
+local function normalize_hl_def(def)
+	if type(def) == "string" then
+		-- "#rrggbb" / "NvimGroup" 两种写法都支持
+		if def:sub(1, 1) == "#" then
+			return { fg = def }
+		end
+		return { link = def }
+	end
+	return def
+end
+
+local function define_hl(explicit)
+	-- 先铺默认（default=true：用户自己 :hi 定义过的组不覆盖）
+	for group, def in pairs(DEFAULTS) do
+		vim.api.nvim_set_hl(0, group, vim.tbl_extend("force", { default = true }, def))
+	end
+	-- setup 里显式传的 highlights 强制生效（支持逻辑名或完整组名）
+	for key, def in pairs(explicit or {}) do
+		local group = LOGICAL_HL[key] or key
+		vim.api.nvim_set_hl(0, group, normalize_hl_def(def))
+	end
+end
+
+local function line_hl_opts()
+	local lh = opts.line_highlight
+	if lh == nil or lh == false then
+		return nil
+	end
+	if lh == true then
+		return { hl = "DapCoreBreakpointLine", priority = nil }
+	end
+	if type(lh) == "table" then
+		if lh.enabled == false then
+			return nil
+		end
+		return { hl = lh.hl or lh.group or "DapCoreBreakpointLine", priority = tonumber(lh.priority) }
+	end
+	return nil
+end
+
 function M.setup(o)
 	opts = o or {}
+	M._line_hl = nil
+	render.configure({
+		icons = opts.icons,
+		priority = opts.priority,
+		kind_hl = opts.kind_hl or (opts.highlights and nil),
+		vtext = opts.vtext,
+	})
+	define_hl(opts.highlights)
+	if vim and vim.api then
+		M._line_hl = line_hl_opts()
+	end
 end
 
 local function buf_for(path)
@@ -110,10 +195,12 @@ function M.apply(list)
 				end
 			end
 			local virt_text = (#chunks > 0) and chunks or nil
+			local line_hl = M._line_hl or line_hl_opts()
 			local ok, mark = pcall(vim.api.nvim_buf_set_extmark, bufnr, namespace(), row.line - 1, 0, {
 				sign_text = row.text,
 				sign_hl_group = row.hl,
 				priority = row.priority,
+				line_hl_group = line_hl and line_hl.hl or nil,
 				virt_text = virt_text,
 				virt_text_pos = virt_text and "eol" or nil,
 			})
@@ -129,33 +216,5 @@ function M.apply(list)
 			end
 		end
 	end
-
-	-- 用到的高亮组沿用 nvim-dap 生态的默认链接，用户已配置过就不用再教一遍
-	local defaults = {
-		DapCoreBreakpointVerified = { fg = "#98c379" },
-		DapCoreBreakpointPending = { fg = "#e5c07b" },
-		DapCoreBreakpointRejected = { fg = "#e06c75" },
-		DapCoreBreakpointError = { fg = "#e06c75", bold = true },
-		DapCoreBreakpointUnsupported = { fg = "#7f8c8d" },
-		DapCoreBreakpointDisabled = { fg = "#5c6370" },
-		DapCoreBreakpointCount = { fg = "#7f8c8d" },
-		DapCoreBreakpointVText = { link = "Comment" },
-		DapCoreBreakpointKindColumn = { fg = "#98c379" },
-		DapCoreBreakpointKindFunction = { fg = "#56b6c2" },
-		DapCoreBreakpointKindData = { fg = "#c678dd" },
-		DapCoreBreakpointKindInstruction = { fg = "#d19a66" },
-		DapCoreBreakpointKindException = { fg = "#e5c07b" },
-	}
-	for group in pairs(hl) do
-		local linked = group == "DapCoreBreakpointVerified" and "DapBreakpoint"
-			or group == "DapCoreBreakpointPending" and "DapBreakpointCondition"
-			or group == "DapCoreBreakpointRejected" and "DapBreakpointRejected"
-		if vim.fn.hlexists(group) > 0 then
-			-- 用户 / 上层 setup 已经定义过，不覆盖
-		elseif not linked or vim.fn.hlexists(linked) == 0 then
-			vim.api.nvim_set_hl(0, group, defaults[group] or {})
-		end
-	end
 end
-
 return M

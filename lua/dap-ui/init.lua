@@ -419,11 +419,17 @@ function M.setup(opts)
 	end
 	if opts.stopped then
 		for k, v in pairs(opts.stopped) do
-			cfg.stopped[k] = v
+			if type(v) == "table" and type(cfg.stopped[k]) == "table" then
+				cfg.stopped[k] = vim.tbl_deep_extend("force", cfg.stopped[k], v)
+			else
+				cfg.stopped[k] = v
+			end
 		end
 	end
 	if opts.layout ~= nil then
 		cfg.layout = opts.layout
+	elseif type(opts.dapview) == "table" and opts.dapview.layout ~= nil then
+		cfg.layout = opts.dapview.layout
 	end
 	if type(opts.split) == "table" then
 		for k, v in pairs(opts.split) do
@@ -453,6 +459,7 @@ function M.setup(opts)
 	end
 	vim.api.nvim_set_hl(0, "DapCoreUIInline", { link = "Comment", default = true })
 	signs.setup(cfg.signs)
+	stopped.setup(cfg.stopped)
 
 	-- runInTerminal：装了 UI 终端后 initialize 会声明 supportsRunInTerminalRequest
 	local terminal = require("dap-ui.terminal")

@@ -133,6 +133,7 @@ for _, spec in ipairs({
 	"spec_launchjson",
 	"spec_infra",
 	"spec_new",
+	"spec_ui_config",
 	"spec_ux",
 }) do
 	print("# " .. spec)

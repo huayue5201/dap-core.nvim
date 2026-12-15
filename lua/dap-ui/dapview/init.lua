@@ -106,6 +106,7 @@ local cfg = {
 	icons = DEFAULT_ICONS,
 	keymaps = DEFAULT_KEYMAPS,
 	auto_open = true,
+	highlights = {},
 }
 
 local state = {
@@ -192,9 +193,28 @@ local TYPE_HL = {
 	asyncfunction = "Function",
 }
 
-local function define_hl()
+local function normalize_hl_def(def)
+	if type(def) == "string" then
+		-- "#rrggbb" / "NvimGroup" 两种写法都支持
+		if def:sub(1, 1) == "#" then
+			return { fg = def }
+		end
+		return { link = def }
+	end
+	return def
+end
+
+--- 定义 DapView* 高亮组；explicit 可覆盖任意逻辑名（HL_LINKS 的 key）或完整组名。
+local function define_hl(explicit)
 	for name, spec in pairs(HL_LINKS) do
 		vim.api.nvim_set_hl(0, "DapView" .. name, { default = true, link = spec.link })
+	end
+	for key, def in pairs(explicit or {}) do
+		local group = HL_LINKS[key] and ("DapView" .. key) or key
+		if group:sub(1, 1) ~= "D" or group:sub(1, 7) ~= "DapView" then
+			group = "DapView" .. group
+		end
+		vim.api.nvim_set_hl(0, group, normalize_hl_def(def))
 	end
 end
 
@@ -2074,9 +2094,6 @@ function M.setup(opts, core)
 		end
 		safe_call(M.render)
 	end)
-	if vim and vim.api then
-		define_hl()
-	end
 	if type(opts.dapview) == "table" then
 		deep_merge(cfg, opts.dapview)
 	end
@@ -2088,6 +2105,15 @@ function M.setup(opts, core)
 	end
 	if opts.windows then
 		deep_merge(cfg.windows, opts.windows)
+	end
+	if type(opts.highlights) == "table" then
+		deep_merge(cfg.highlights, opts.highlights)
+	end
+	if type(opts.dapview) == "table" and type(opts.dapview.highlights) == "table" then
+		deep_merge(cfg.highlights, opts.dapview.highlights)
+	end
+	if vim and vim.api then
+		define_hl(cfg.highlights)
 	end
 	if opts.icons then
 		deep_merge(cfg.icons, opts.icons)

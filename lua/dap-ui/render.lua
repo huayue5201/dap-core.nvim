@@ -30,6 +30,88 @@ M.KIND_HL = {
 	exception = "DapCoreBreakpointKindException",
 }
 
+-- 可按类型覆盖的符号（同一行只有该类型时覆盖状态符号）
+M.KIND_SIGN = {}
+
+-- 行尾虚拟文本的前缀与截断长度（可通过 setup 的 signs.vtext 配置）
+local V_TEXT_DEFAULTS = {
+	enabled = true,
+	cond_prefix = "cond: ",
+	hit_prefix = "hit: ",
+	log_prefix = "log: ",
+	cond_max = 32,
+	hit_max = 16,
+	log_max = 32,
+	count_format = "×%d",
+}
+local function copy(t)
+	local out = {}
+	for k, v in pairs(t) do
+		out[k] = type(v) == "table" and copy(v) or v
+	end
+	return out
+end
+M.VTEXT = copy(V_TEXT_DEFAULTS)
+local SIGN_DEFAULTS = {}
+local KIND_HL_DEFAULTS = nil
+for status, spec in pairs(M.SIGN) do
+	SIGN_DEFAULTS[status] = { text = spec.text, hl = spec.hl, priority = spec.priority, rank = spec.rank }
+end
+KIND_HL_DEFAULTS = copy(M.KIND_HL)
+
+--- 从 dap-ui.setup 的 signs 配置更新符号 / 类型符号 / 类型高亮组 / 行尾文本。
+---@param opts { icons:table?, priority:table?, kind_hl:table?, vtext:table? }?
+function M.configure(opts)
+	opts = opts or {}
+	if type(opts.icons) == "table" then
+		for status in pairs(M.SIGN) do
+			if type(opts.icons[status]) == "string" then
+				M.SIGN[status].text = opts.icons[status]
+			end
+		end
+		M.KIND_SIGN = {}
+		for kind, icon in pairs(opts.icons.kinds or opts.icons.kind or {}) do
+			if type(icon) == "string" then
+				M.KIND_SIGN[kind] = icon
+			end
+		end
+	end
+	if type(opts.priority) == "table" then
+		for status in pairs(M.SIGN) do
+			local p = tonumber(opts.priority[status])
+			if p then
+				M.SIGN[status].priority = p
+			end
+		end
+	end
+	if type(opts.kind_hl) == "table" then
+		for kind, group in pairs(opts.kind_hl) do
+			if type(group) == "string" then
+				M.KIND_HL[kind] = group
+			end
+		end
+	end
+	if type(opts.vtext) == "table" then
+		for k, v in pairs(opts.vtext) do
+			if V_TEXT_DEFAULTS[k] ~= nil then
+				M.VTEXT[k] = v
+			end
+		end
+	end
+	return M
+end
+
+--- 还原默认配置（测试 / 重载用）。
+function M.reset()
+	for status, spec in pairs(SIGN_DEFAULTS) do
+		M.SIGN[status] = { text = spec.text, hl = spec.hl, priority = spec.priority, rank = spec.rank }
+	end
+	M.KIND_SIGN = {}
+	M.KIND_HL = copy(KIND_HL_DEFAULTS)
+	M.VTEXT = copy(V_TEXT_DEFAULTS)
+	return M
+end
+
 --- 断点是否可定位到源码行（只有位置型断点才有 sign）。
 ---@param bp table
 ---@return string? path, integer? line, integer? column
@@ -109,11 +191,14 @@ function M.breakpoint_rows(list)
 			end
 			only = k
 		end
-		-- 同一行只有一种"非 source"类型时用该类型的颜色；混在一起就退回状态色
+		-- 同一行只有一种"非 source"类型时用该类型的颜色/图标；混在一起就退回状态色
 		if only and M.KIND_HL[only] then
 			row.kind = only
 			row.hl = M.KIND_HL[only]
 			row.status_hl = (M.SIGN[row.status] or M.SIGN[M.DEFAULT_STATUS]).hl
+			if M.KIND_SIGN[only] then
+				row.text = M.KIND_SIGN[only]
+			end
 		end
 	end
 
@@ -131,6 +216,11 @@ end
 ---@return string?
 function M.count_label(row)
 	if row and (row.count or 0) > 1 then
+		local format = M.VTEXT.count_format or "×%d"
+		local ok, label = pcall(string.format, format, row.count)
+		if ok then
+			return label
+		end
 		return "×" .. row.count
 	end
 	return nil
@@ -148,21 +238,25 @@ end
 ---@param bp table
 ---@return string?
 function M.breakpoint_vtext(bp)
+	if M.VTEXT.enabled == false then
+		return nil
+	end
 	local p = type(bp) == "table" and (bp.payload or {}) or {}
 	local parts = {}
 	if bp.enabled ~= false then
 		if p.condition ~= nil and tostring(p.condition) ~= "" then
-			parts[#parts + 1] = "cond: " .. short_text(p.condition, 32)
+			parts[#parts + 1] = M.VTEXT.cond_prefix .. short_text(p.condition, M.VTEXT.cond_max)
 		end
 		if p.hit_condition ~= nil and tostring(p.hit_condition) ~= "" then
-			parts[#parts + 1] = "hit: " .. short_text(p.hit_condition, 16)
+			parts[#parts + 1] = M.VTEXT.hit_prefix .. short_text(p.hit_condition, M.VTEXT.hit_max)
 		end
 		if p.log_message ~= nil and tostring(p.log_message) ~= "" then
-			parts[#parts + 1] = "log: " .. short_text(p.log_message, 32)
+			parts[#parts + 1] = M.VTEXT.log_prefix .. short_text(p.log_message, M.VTEXT.log_max)
 		end
 	end
 	if type(bp.hit_count) == "number" and bp.hit_count > 0 then
-		parts[#parts + 1] = "×" .. tostring(bp.hit_count)
+		local ok, label = pcall(string.format, M.VTEXT.count_format or "×%d", bp.hit_count)
+		parts[#parts + 1] = ok and label or ("×" .. tostring(bp.hit_count))
 	end
 	if #parts == 0 then
 		return nil

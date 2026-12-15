@@ -13,6 +13,25 @@ local M = {}
 local NS_NAME = "dap-ui-stopped"
 local ns = nil
 local current -- { bufnr, path, line }
+local opts = {}
+
+function M.setup(o)
+	opts = o or {}
+	local group = opts.hl_group or "DapCoreStoppedLine"
+	local hl = opts.highlight
+	if type(hl) == "string" then
+		hl = { link = hl }
+	end
+	if hl == false then
+		hl = nil
+	end
+	if hl ~= nil then
+		vim.api.nvim_set_hl(0, group, hl)
+	else
+		-- 未显式配置颜色时保留用户自己 :hi 的定义
+		vim.api.nvim_set_hl(0, group, { bg = "#3a3f4b", default = true })
+	end
+end
 
 local function namespace()
 	if not ns then
@@ -69,11 +88,11 @@ function M.show(frame, opts)
 	end
 	local last = vim.api.nvim_buf_line_count(bufnr)
 	local lnum = math.max(1, math.min(row.line, last))
+	local group = opts.hl_group or row.hl
 	pcall(vim.api.nvim_buf_set_extmark, bufnr, namespace(), lnum - 1, 0, {
-		line_hl_group = row.hl,
-		priority = 200,
+		line_hl_group = group,
+		priority = tonumber(opts.priority) or 200,
 	})
-	vim.api.nvim_set_hl(0, row.hl, { bg = "#3a3f4b" })
 	current = { bufnr = bufnr, path = row.path, line = lnum }
 
 	if opts and opts.jump then
