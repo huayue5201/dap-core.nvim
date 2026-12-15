@@ -325,6 +325,24 @@ function M.setup(opts)
 		end
 	end
 
+	-- 按项目持久化断点是插件的基础功能：默认开启，用户无需额外 setup。
+	-- 关闭方式：core.setup({ breakpoint_state = false }) 或 let g:dap_core_no_persist = 1。
+	local can_persist = vim
+		and vim.fn
+		and vim.fn.getcwd
+		and vim.fn.stdpath
+		and vim.api
+		and vim.api.nvim_create_autocmd
+		and vim.schedule
+	local persist_off = vim and vim.g and vim.g.dap_core_no_persist == 1
+	if opts.breakpoint_state ~= false and not persist_off and can_persist then
+		local ok_bs, bs = pcall(require, "dap-ext.breakpoint_state")
+		if ok_bs and type(bs.setup) == "function" then
+			local bs_opts = type(opts.breakpoint_state) == "table" and opts.breakpoint_state or {}
+			bs.setup(bs_opts)
+		end
+	end
+
 	return ctx
 end
 

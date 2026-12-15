@@ -26,7 +26,7 @@ if [ "$mode" != "unit" ]; then
 		esac
 		rtp="."
 		echo "== nvim -l $f"
-		nvim --headless -u NONE --cmd "set rtp+=$rtp" -l "$f" || fail=1
+		nvim --headless -u NONE --cmd "set rtp+=$rtp" --cmd "let g:dap_core_no_persist=1" -l "$f" || fail=1
 	done
 fi
 

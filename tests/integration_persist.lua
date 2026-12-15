@@ -26,9 +26,11 @@ vim.fn.mkdir(vim.fn.fnamemodify(state_dir, ":h"), "p")
 
 vim.cmd("cd " .. vim.fn.fnameescape(project))
 local core = require("dap-core")
-core.setup({})
 local bs = require("dap-ext.breakpoint_state")
-bs.setup({ dir = state_dir, root = project, notify = false })
+-- 插件默认开启断点持久化：只取消测试脚本的全局关闭，用临时目录作为持久化目录
+vim.g.dap_core_no_persist = nil
+core.setup({ breakpoint_state = { dir = state_dir, root = project, notify = false } })
+check(bs._state().enabled == true, "插件默认启用断点持久化")
 
 local ok_add, err_add = core.apply({
 	type = "breakpoint.add_at",
@@ -53,7 +55,7 @@ check(
 
 -- 再模拟一次进程内"重启"：先关掉旧状态（会把当前断点存盘），重建 core 状态，再从文件恢复
 bs.disable()
-core.setup({})
+core.setup({ breakpoint_state = false })
 bs.setup({ dir = state_dir, root = project, notify = false })
 local snap = core.snapshot()
 check(snap.breakpoints.count == 1, "恢复后断点数量为 1", snap.breakpoints.count)
@@ -73,7 +75,7 @@ vim.fn.writefile({
 	"local file = " .. vim.inspect(file),
 	"vim.cmd('cd ' .. vim.fn.fnameescape(project))",
 	"local core = require('dap-core')",
-	"core.setup({})",
+	"core.setup({ breakpoint_state = false })",
 	"local bs = require('dap-ext.breakpoint_state')",
 	"bs.setup({ dir = " .. vim.inspect(state_dir) .. ", root = project, notify = false })",
 	"local snap = core.snapshot()",

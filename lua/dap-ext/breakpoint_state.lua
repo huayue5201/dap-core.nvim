@@ -151,13 +151,16 @@ end
 ---@param opts { dir:string?, root:string?, notify:boolean? }?
 function M.setup(opts)
 	opts = opts or {}
+	if state.enabled then
+		M.disable()
+	end
 	state.enabled = true
 	state.dir = opts.dir or default_dir()
 	state.root = opts.root or default_root()
 	state.suppress = true
 	local count = M.load({ root = state.root })
 	state.suppress = false
-	if opts.notify ~= false and count > 0 then
+	if opts.notify ~= false and count > 0 and vim and vim.schedule and vim.notify then
 		vim.schedule(function()
 			vim.notify("dap: restored " .. tostring(count) .. " breakpoint(s)", vim.log.levels.INFO)
 		end)

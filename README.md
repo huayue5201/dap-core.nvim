@@ -685,3 +685,17 @@ split-debuginfo = "packed"   # 生成 target/debug/<name>.dSYM，lldb-dap 才能
 
 **lldb-dap 能力边界**：不支持 `gotoTargets` / `stepInTargets` / `completions`，且收到不支持的请求
 可能直接断开连接；dap-ui 的查询入口会先查 `capabilities` 再发请求。
+
+### Breakpoint persistence
+
+Breakpoints are persisted per project automatically by `core.setup()` (default
+on): state is stored under `stdpath("state")/dap-core/breakpoints/` and restored
+when Neovim starts or when the project directory changes. Disable it with:
+
+```lua
+require("dap-core").setup({ breakpoint_state = false })
+-- or: let g:dap_core_no_persist = 1
+```
+
+`require("dap-ext.breakpoint_state").setup({ dir = ..., root = ... })` can be
+called to customize the storage directory or turn off the restore notification.
