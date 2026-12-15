@@ -385,3 +385,11 @@ AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply
   通过 `repl.open{ win = <主窗口>, no_winbar = true }` 嵌在同一个窗口里显示。
 - 测试：`tests/spec_dapview.lua`（winbar 字符串、section 列表、配置合并）；真实 TUI 在 Rust 工程验证过
   winbar 标签、线程树、作用域展开、监视 `a + b = 5`、异常 filter 列表、断点行、会话列表与 console。
+
+### prompt 表单（复刻旧 dap-extensions popup）
+
+`dap-ui.prompt` 每个字段开一个带边框的小输入框（外层一个父浮窗），聚焦字段用
+`DapCorePromptBorderActive`（#5FAFFF）边框、其余 `DapCorePromptBorderInactive`（#666666）。
+`Tab`/`<S-Tab>` 切字段、`<Up>`/`<Down>` 翻历史、`<C-s>`/普通模式 `<CR>` 提交、`<Esc>`/`q` 取消、
+`<Space>` 切换 bool/multi。API：`prompt.open{fields,values,title,on_submit,on_cancel}`，
+测试辅助：`prompt.set_field(key, v)` / `prompt.field_value(key)` / `prompt.focus(i)`。

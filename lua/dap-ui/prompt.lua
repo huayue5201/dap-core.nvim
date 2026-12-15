@@ -1,10 +1,10 @@
 -- dap-ui/prompt.lua
 -- 多字段表单浮窗：一次填完若干字段，而不是串行弹 N 次 input()。
 --
--- 学 nvim-dap-extensions 的 popup 的交互契约（多字段 / 默认值回填 / 字段历史 /
--- 输入时挂 LSP 补全），但不搬它那套"多输入框 + 焦点状态机"：
--- 这里一个 float、一个 buffer，字段就是 buffer 的行，标题用 inline virt_text 画。
--- 好处是值就是行内容，提交时不用解析"label: value"这种格式。
+-- 复刻 nvim-dap-extensions 的 popup 交互：每个字段一个带边框的小输入框，
+-- 聚焦的输入框边框高亮（PopupBorderActive 风格），Tab/S-Tab 切换字段，
+-- 输入时 <Up>/<Down> 翻字段历史，普通模式 <CR> 提交、<Esc>/q 取消，
+-- 输入时挂 LSP omnifunc 补全，多行字段自动增高（最多 6 行）。
 --
 -- 纯函数（layout / build_lines / collect）不碰 vim，可在 luajit 里单测。
 
@@ -142,19 +142,60 @@ function M.collect(fields, lines)
 	return out
 end
 
-local state -- { win, buf, fields, rows, on_submit, on_cancel }
+local state -- { parent, parent_buf, windows = { {win,buf,field,index} }, fields, rows, current, ... }
+
+M.MAX_HEIGHT = 6
+
+--- 聚焦/非聚焦边框的高亮组（与旧插件同色）。
+local function define_hl()
+	vim.api.nvim_set_hl(0, "DapCorePromptBorderActive", { fg = "#5FAFFF", default = true })
+	vim.api.nvim_set_hl(0, "DapCorePromptBorderInactive", { fg = "#666666", default = true })
+	vim.api.nvim_set_hl(0, "DapCorePromptLabel", { link = "Comment", default = true })
+end
+
+local function border_for(hl)
+	return {
+		{ "╭", hl },
+		{ "─", hl },
+		{ "╮", hl },
+		{ "│", hl },
+		{ "╯", hl },
+		{ "─", hl },
+		{ "╰", hl },
+		{ "│", hl },
+	}
+end
+
+local function win_valid(win)
+	return win and vim.api.nvim_win_is_valid(win)
+end
+
+local function buf_valid(buf)
+	return buf and vim.api.nvim_buf_is_valid(buf)
+end
 
 local function close()
-	if not state then
+	local s = state
+	if not s then
 		return
 	end
-	local s = state
 	state = nil
-	if s.win and vim.api.nvim_win_is_valid(s.win) then
-		pcall(vim.api.nvim_win_close, s.win, true)
+	for _, w in ipairs(s.windows or {}) do
+		if win_valid(w.win) then
+			pcall(vim.api.nvim_win_close, w.win, true)
+		end
+		if buf_valid(w.buf) then
+			pcall(vim.api.nvim_buf_delete, w.buf, { force = true })
+		end
 	end
-	if s.buf and vim.api.nvim_buf_is_valid(s.buf) then
-		pcall(vim.api.nvim_buf_delete, s.buf, { force = true })
+	if win_valid(s.parent) then
+		pcall(vim.api.nvim_win_close, s.parent, true)
+	end
+	if buf_valid(s.parent_buf) then
+		pcall(vim.api.nvim_buf_delete, s.parent_buf, { force = true })
+	end
+	if s.prev_mode == "i" and not s.cancelled then
+		pcall(vim.cmd, "startinsert")
 	end
 end
 
@@ -162,13 +203,165 @@ function M.is_open()
 	return state ~= nil
 end
 
---- 测试/调试用：当前表单的 state（buf/win/fields/rows）。
+--- 测试/调试用：当前表单的 state。
 function M.state()
 	return state
 end
 
+local function current_window()
+	if not state then
+		return nil
+	end
+	local cur = vim.api.nvim_get_current_win()
+	for _, w in ipairs(state.windows) do
+		if w.win == cur then
+			return w
+		end
+	end
+	return state.windows[state.current]
+end
+
+local function resize_window(w)
+	if not state or not win_valid(w.win) then
+		return
+	end
+	local lines = vim.api.nvim_buf_get_lines(w.buf, 0, -1, false)
+	local height = math.max(1, math.min(#lines, M.MAX_HEIGHT))
+	pcall(vim.api.nvim_win_set_height, w.win, height)
+end
+
+local function relayout()
+	if not state or not win_valid(state.parent) then
+		return
+	end
+	local y = 1
+	for _, w in ipairs(state.windows) do
+		if win_valid(w.win) then
+			local h = vim.api.nvim_win_get_height(w.win)
+			pcall(vim.api.nvim_win_set_config, w.win, {
+				relative = "win",
+				win = state.parent,
+				row = y,
+				col = 2,
+			})
+			y = y + h + 2
+		end
+	end
+	pcall(vim.api.nvim_win_set_config, state.parent, {
+		relative = "cursor",
+		row = 1,
+		col = 1,
+		width = state.width + 6,
+		height = math.max(3, y + 1),
+	})
+end
+
+local function update_borders()
+	if not state then
+		return
+	end
+	for i, w in ipairs(state.windows) do
+		if win_valid(w.win) then
+			local hl = (i == state.current) and "DapCorePromptBorderActive" or "DapCorePromptBorderInactive"
+			pcall(vim.api.nvim_win_set_config, w.win, { border = border_for(hl) })
+		end
+	end
+end
+
+local function set_cursor_end(w)
+	local lines = vim.api.nvim_buf_get_lines(w.buf, 0, -1, false)
+	local lnum = math.max(1, #lines)
+	local line = lines[lnum] or ""
+	pcall(vim.api.nvim_win_set_cursor, w.win, { lnum, #line })
+end
+
+local function focus(index, opts)
+	if not state then
+		return
+	end
+	if type(index) == "string" then
+		for i, w in ipairs(state.windows) do
+			if w.field.key == index then
+				index = i
+				break
+			end
+		end
+	end
+	if type(index) ~= "number" or index < 1 or index > #state.windows then
+		return
+	end
+	local w = state.windows[index]
+	if not win_valid(w.win) then
+		return
+	end
+	state.current = index
+	state.win = w.win
+	state.buf = w.buf
+	pcall(vim.api.nvim_set_current_win, w.win)
+	update_borders()
+	set_cursor_end(w)
+	local kind = w.field.kind
+	if M.is_text_kind(kind) then
+		if not (opts and opts.no_insert) then
+			pcall(vim.cmd, "startinsert!")
+		end
+	else
+		pcall(vim.cmd, "stopinsert")
+	end
+end
+
+--- 表单当前字段的值（方便测试/外部脚本）。
+function M.field_value(key)
+	if not state then
+		return nil
+	end
+	for _, w in ipairs(state.windows) do
+		if w.field.key == key then
+			local lines = vim.api.nvim_buf_get_lines(w.buf, 0, -1, false)
+			return M.collect({ w.field }, lines)[w.field.key]
+		end
+	end
+	return nil
+end
+
+--- 设置某个字段的值（多行/表格字段用 build_lines 生成行）。
+function M.set_field(key, value)
+	if not state then
+		return false
+	end
+	for _, w in ipairs(state.windows) do
+		if w.field.key == key then
+			local lines = M.build_lines({ w.field }, { [key] = value })
+			local prev = state.programmatic
+			state.programmatic = true
+			pcall(vim.api.nvim_buf_set_lines, w.buf, 0, -1, false, lines)
+			state.programmatic = prev
+			resize_window(w)
+			relayout()
+			if state.history_index then
+				state.history_index[key] = 0
+			end
+			return true
+		end
+	end
+	return false
+end
+
+local function get_flat_lines()
+	local flat = {}
+	for _, w in ipairs(state.windows) do
+		for _, l in ipairs(vim.api.nvim_buf_get_lines(w.buf, 0, -1, false)) do
+			flat[#flat + 1] = l
+		end
+	end
+	return flat
+end
+
 function M.cancel()
 	local s = state
+	if s then
+		s.cancelled = true
+	end
 	close()
 	if s and s.on_cancel then
 		s.on_cancel()
@@ -180,8 +373,7 @@ function M.submit()
 		return
 	end
 	local s = state
-	local lines = vim.api.nvim_buf_get_lines(s.buf, 0, -1, false)
-	local values = M.collect(s.fields, lines)
+	local values = M.collect(s.fields, get_flat_lines())
 	for _, f in ipairs(s.fields) do
 		if M.is_text_kind(f.kind) then
 			M.push_history(f.key, values[f.key])
@@ -193,30 +385,74 @@ function M.submit()
 	end
 end
 
---- 开关光标所在行的勾选框（bool / option）。
+--- 开关光标所在行的勾选框（bool / multi）。
 function M.toggle_current()
 	if not state then
 		return
 	end
-	local row = vim.api.nvim_win_get_cursor(state.win)[1]
-	local buf_line = vim.api.nvim_buf_get_lines(state.buf, row - 1, row, false)[1] or ""
-	local f = nil
-	for _, r in ipairs(state.rows) do
-		if r.line == row then
-			f = { row = r, field = state.fields[r.field] }
-			break
-		end
-	end
-	if not f then
+	local w = current_window()
+	if not w then
 		return
 	end
-	if f.field.kind == "bool" then
-		vim.api.nvim_buf_set_lines(state.buf, row - 1, row, false, { buf_line == "on" and "off" or "on" })
-	elseif f.field.kind == "multi" then
-		vim.api.nvim_buf_set_lines(state.buf, row - 1, row, false, {
-			buf_line:sub(1, #"✔ ") == "✔ " and "✗ " or "✔ ",
+	local row = vim.api.nvim_win_get_cursor(w.win)[1]
+	local line = vim.api.nvim_buf_get_lines(w.buf, row - 1, row, false)[1] or ""
+	local kind = w.field.kind
+	if kind == "bool" then
+		vim.api.nvim_buf_set_lines(w.buf, row - 1, row, false, { line == "on" and "off" or "on" })
+	elseif kind == "multi" then
+		vim.api.nvim_buf_set_lines(w.buf, row - 1, row, false, {
+			line:sub(1, #"✔ ") == "✔ " and "✗ " or "✔ ",
 		})
 	end
+end
+
+local function set_window_lines(w, text)
+	local prev = state and state.programmatic
+	if state then
+		state.programmatic = true
+	end
+	local lines = vim.split(text or "", "\n", { plain = true })
+	if #lines == 0 then
+		lines = { "" }
+	end
+	pcall(vim.api.nvim_buf_set_lines, w.buf, 0, -1, false, lines)
+	if state then
+		state.programmatic = prev
+	end
+	resize_window(w)
+	relayout()
+	set_cursor_end(w)
+end
+
+local function navigate_history(direction)
+	if not state then
+		return
+	end
+	local w = current_window()
+	if not w then
+		return
+	end
+	local key = w.field.key
+	local history = M.history[key]
+	if not history or #history == 0 then
+		return
+	end
+	local idx = state.history_index[key] or 0
+	if idx == 0 then
+		state.temp[key] = table.concat(vim.api.nvim_buf_get_lines(w.buf, 0, -1, false), "\n")
+	end
+	local new_index = idx + direction
+	if new_index < 0 then
+		new_index = 0
+	elseif new_index > #history then
+		new_index = #history
+	end
+	if new_index == 0 then
+		set_window_lines(w, state.temp[key] or "")
+	else
+		set_window_lines(w, history[new_index])
+	end
+	state.history_index[key] = new_index
 end
 
 --- 打开表单。
@@ -235,86 +471,145 @@ function M._open(opts)
 		return
 	end
 	close()
+	define_hl()
+	opts = opts or {}
 	local fields = opts.fields or {}
+	local values = opts.values or {}
 	local rows = M.layout(fields)
-	local lines = M.build_lines(fields, opts.values)
+	local prev_mode = vim.fn.mode()
 
-	local buf = vim.api.nvim_create_buf(false, true)
-	local width = opts.width or 56
-	for _, l in ipairs(lines) do
-		width = math.max(width, vim.fn.strdisplaywidth(l) + 12)
+	-- 宽度：至少放得下标签和初始内容
+	local width = opts.width or 0
+	for _, f in ipairs(fields) do
+		local title = tostring(f.label or f.key):gsub("[:%s]+$", "")
+		width = math.max(width, vim.fn.strdisplaywidth(title) + 6)
+		for _, l in ipairs(M.build_lines({ f }, values)) do
+			width = math.max(width, vim.fn.strdisplaywidth(l) + 4)
+		end
 	end
-	width = math.min(width, math.max(vim.o.columns - 8, 20))
-	local height = math.max(1, math.min(#lines, math.max(vim.o.lines - 8, 3)))
+	width = math.max(24, math.min(width, math.max(vim.o.columns - 12, 20)))
 
-	local win = vim.api.nvim_open_win(buf, true, {
-		relative = "editor",
-		row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1),
-		col = math.max(0, math.floor((vim.o.columns - width) / 2)),
-		width = width,
-		height = height,
+	local parent_buf = vim.api.nvim_create_buf(false, true)
+	vim.bo[parent_buf].buftype = "nofile"
+	vim.bo[parent_buf].bufhidden = "wipe"
+	vim.bo[parent_buf].swapfile = false
+	local parent = vim.api.nvim_open_win(parent_buf, false, {
+		relative = "cursor",
+		row = 1,
+		col = 1,
+		width = width + 6,
+		height = 12,
 		style = "minimal",
 		border = "rounded",
 		title = " " .. (opts.title or "dap") .. " ",
 		title_pos = "center",
 	})
+	pcall(vim.api.nvim_win_set_config, parent, { focusable = false })
 
-	vim.bo[buf].buftype = "nofile"
-	vim.bo[buf].bufhidden = "wipe"
-	vim.bo[buf].swapfile = false
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-	-- 条件表达式能吃到 LSP 补全（借用 dap-extensions popup 的做法）
-	vim.bo[buf].omnifunc = "v:lua.vim.lsp.omnifunc"
-	local ok, ft = pcall(function()
-		return vim.bo.filetype
-	end)
-	if ok and ft and ft ~= "" then
-		pcall(function()
-			vim.bo[buf].filetype = ft
-		end)
-	end
+	state = {
+		parent = parent,
+		parent_buf = parent_buf,
+		windows = {},
+		fields = fields,
+		rows = rows,
+		width = width,
+		current = 1,
+		on_submit = opts.on_submit,
+		on_cancel = opts.on_cancel,
+		prev_mode = prev_mode,
+		history_index = {},
+		temp = {},
+		programmatic = false,
+		cancelled = false,
+	}
 
-	-- 标签用 inline virt_text：buffer 里只有值，提交时不需要解析 "label: value"
-	for _, r in ipairs(rows) do
-		local hl = r.kind == "option" and "DapCoreMuted" or "DapCorePromptLabel"
-		pcall(vim.api.nvim_buf_set_extmark, buf, vim.api.nvim_create_namespace("dap-ui-prompt"), r.line - 1, 0, {
-			virt_text = { { r.label, hl } },
-			virt_text_pos = "inline",
+	local ft = vim.bo.filetype
+	for i, f in ipairs(fields) do
+		local lines = M.build_lines({ f }, values)
+		local buf = vim.api.nvim_create_buf(false, true)
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+		vim.bo[buf].buftype = "nofile"
+		vim.bo[buf].bufhidden = "wipe"
+		vim.bo[buf].swapfile = false
+		vim.bo[buf].modifiable = true
+		-- 条件表达式能吃到 LSP 补全（借用旧 popup 的做法）
+		vim.bo[buf].omnifunc = "v:lua.vim.lsp.omnifunc"
+		if ft and ft ~= "" then
+			pcall(function()
+				vim.bo[buf].filetype = ft
+			end)
+		end
+
+		local title = tostring(f.label or f.key):gsub("[:%s]+$", "")
+		local height = math.max(1, math.min(#lines, M.MAX_HEIGHT))
+		local win = vim.api.nvim_open_win(buf, false, {
+			relative = "win",
+			win = parent,
+			row = 1,
+			col = 2,
+			width = width,
+			height = height,
+			style = "minimal",
+			border = border_for(i == 1 and "DapCorePromptBorderActive" or "DapCorePromptBorderInactive"),
+			title = " " .. title .. " ",
+			title_pos = "center",
+		})
+		local w = { win = win, buf = buf, field = f, index = i }
+		state.windows[i] = w
+		state.history_index[f.key] = 0
+		state.temp[f.key] = table.concat(lines, "\n")
+
+		local function map(mode, lhs, fn, desc)
+			vim.keymap.set(mode, lhs, fn, { buffer = buf, silent = true, nowait = true, desc = desc })
+		end
+
+		map({ "n", "i" }, "<Tab>", function()
+			local next_i = (state and state.current or i) % #fields + 1
+			focus(next_i)
+		end, "dap-ui: 下一个字段")
+		map({ "n", "i" }, "<S-Tab>", function()
+			local prev_i = ((state and state.current or i) - 2) % #fields + 1
+			focus(prev_i)
+		end, "dap-ui: 上一个字段")
+
+		-- 插入模式上下键翻历史（旧 popup 的行为）
+		map("i", "<Up>", function()
+			navigate_history(1)
+		end, "dap-ui: 上一条历史")
+		map("i", "<Down>", function()
+			navigate_history(-1)
+		end, "dap-ui: 下一条历史")
+
+		map({ "n", "i" }, "<C-s>", function()
+			vim.cmd("stopinsert")
+			M.submit()
+		end, "dap-ui: 提交")
+		map("n", "<CR>", M.submit, "dap-ui: 提交")
+		map("n", "<Esc>", M.cancel, "dap-ui: 取消")
+		map("n", "q", M.cancel, "dap-ui: 取消")
+		map("n", "<Space>", M.toggle_current, "dap-ui: 切换勾选")
+
+		vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+			buffer = buf,
+			callback = function()
+				if not state or state.cancelled then
+					return
+				end
+				if state.programmatic then
+					return
+				end
+				resize_window(w)
+				relayout()
+				state.history_index[f.key] = 0
+			end,
 		})
 	end
-	vim.api.nvim_set_hl(0, "DapCorePromptLabel", { link = "Comment", default = true })
 
-	state =
-		{ win = win, buf = buf, fields = fields, rows = rows, on_submit = opts.on_submit, on_cancel = opts.on_cancel }
-
-	local function map(mode, lhs, fn, desc)
-		vim.keymap.set(mode, lhs, fn, { buffer = buf, silent = true, nowait = true, desc = desc })
-	end
-	map({ "n", "i" }, "<C-s>", function()
-		vim.cmd("stopinsert")
-		M.submit()
-	end, "dap-ui: 提交")
-	map({ "n", "i" }, "<Esc>", function()
-		vim.cmd("stopinsert")
-		M.cancel()
-	end, "dap-ui: 取消")
-	map("n", "q", M.cancel, "dap-ui: 取消")
-	map("n", "<Space>", M.toggle_current, "dap-ui: 切换勾选")
-	map("n", "j", "gj", "dap-ui: 下一行")
-	map("n", "k", "gk", "dap-ui: 上一行")
-
-	-- 光标放到第一个可编辑字段末尾
-	local first = 1
-	for _, r in ipairs(rows) do
-		if r.kind == "text" then
-			first = r.line
-			break
-		end
-	end
-	pcall(vim.api.nvim_win_set_cursor, win, { first, #(lines[first] or "") })
-	vim.cmd("startinsert!")
+	focus(1)
+	relayout()
 end
 
 M.close = close
+M.focus = focus
 
 return M

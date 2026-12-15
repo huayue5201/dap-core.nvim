@@ -345,6 +345,11 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 同一行多个断点合成一个 sign 并在行尾显示 `×n`（取最需要注意的状态）。
 行尾还会显示断点附加信息：`cond: ...` / `hit: ...` / `log: ...` / `×命中次数`（中英文混排按宽度截断）。
 
+表单（断点编辑 / 函数断点 / 列断点 / 数据断点 / 硬件断点 / 异常断点 / launch 配置）：
+每个字段一个带边框的输入框，聚焦字段边框高亮（蓝/灰），`Tab`/`<S-Tab>` 切字段，
+输入时 `<Up>`/`<Down>` 翻字段历史，`<C-s>` 或普通模式 `<CR>` 提交，`<Esc>`/`q` 取消；
+输入框挂 LSP omnifunc 补全，多行/多选字段自动增高（最多 6 行），`<Space>` 勾选 `✔`/切换 `on`/`off`。
+
 断点持久化：`require("dap-ext.breakpoint_state").setup()` 会在
 `stdpath("state")/dap-core/breakpoints/<项目名-hash>.json` 按项目自动存取断点（只存用户意图），
 切换项目（`DirChanged`）自动保存旧项目、载入新项目；重启 Neovim 后断点与条件/日志点都会恢复。
