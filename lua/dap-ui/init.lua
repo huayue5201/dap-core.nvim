@@ -470,11 +470,14 @@ function M.setup(opts)
 		end
 		popts.layout = cfg.layout
 		popts.split = cfg.split
+		local panel_mod = require("dap-ui.panel")
 		if cfg.layout == "dapview" then
 			local dopts = type(opts.dapview) == "table" and opts.dapview or {}
 			panel = require("dap-ui.dapview").setup(dopts, cfg.core or core)
+			panel_mod._delegate = panel
 		else
-			panel = require("dap-ui.panel").setup(popts, cfg.core or core)
+			panel_mod._delegate = nil
+			panel = panel_mod.setup(popts, cfg.core or core)
 		end
 	end
 

@@ -2063,6 +2063,15 @@ function M.setup(opts, core)
 	state.core = core or core_mod
 	state.model = Model.new(state.core)
 	state.model:on_change(function()
+		-- 兼容旧代码/第三方直接 `model:set_section(...)`：同步到 dapview 的 section
+		local ms = state.model.section
+		if ms and ms ~= state.section and (ms == "repl" or renderers[ms]) then
+			if state.open then
+				M.switch_section(ms)
+				return
+			end
+			state.section = ms
+		end
 		safe_call(M.render)
 	end)
 	if vim and vim.api then

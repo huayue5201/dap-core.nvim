@@ -1051,4 +1051,61 @@ end
 M.SECTIONS = SECTIONS
 M.TITLES = TITLES
 
+-- 兼容门面：`dap-ui.setup({ layout = "dapview" })` 时，旧代码（或第三方）仍会
+-- `require("dap-ui.panel")` 调 open/focus/model；这里把调用转给 dapview，
+-- 否则 panel 自己的 view 是 nil，会报 "attempt to index upvalue 'view'"。
+M._delegate = nil
+for _, name in ipairs({
+	"is_open",
+	"open",
+	"close",
+	"toggle",
+	"focus",
+	"winid",
+	"bufnr",
+	"model",
+	"rows",
+	"section",
+	"show",
+	"show_console",
+	"open_console_window",
+	"close_console_window",
+	"show_watch",
+	"show_modules",
+	"on_event",
+	"refresh",
+	"prompt_repl",
+	"repl",
+	"exceptions",
+	"edit_breakpoint",
+	"edit_current",
+	"delete_current",
+	"add_watch",
+	"edit_watch",
+	"delete_watch",
+	"toggle_watch",
+	"clear_watches",
+	"edit_variable",
+	"set_expression",
+	"run_to_cursor",
+	"data_breakpoint",
+	"exception_info",
+	"goto_targets",
+	"completions",
+	"disassemble",
+	"read_memory",
+	"open_file",
+}) do
+	local orig = M[name]
+	if type(orig) == "function" then
+		M[name] = function(...)
+			local d = M._delegate
+			if d and type(d[name]) == "function" then
+				return d[name](...)
+			end
+			return orig(...)
+		end
+	end
+end
+
 return M
