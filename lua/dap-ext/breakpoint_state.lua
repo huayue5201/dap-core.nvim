@@ -182,19 +182,8 @@ function M.setup(opts)
 	state.suppress = true
 	local count = M.load({ root = state.root })
 	state.suppress = false
-	state.notified = state.notified or {}
-	if
-		opts.notify ~= false
-		and count > 0
-		and not state.notified[state.root]
-		and vim
-		and vim.schedule
-		and vim.notify
-	then
-		state.notified[state.root] = true
-		vim.schedule(function()
-			vim.notify("dap: restored " .. tostring(count) .. " breakpoint(s)", vim.log.levels.INFO)
-		end)
+	if count > 0 then
+		require("dap-core.log").write("info", "restored %d breakpoint(s) for %s", count, tostring(state.root))
 	end
 	local ok, core = pcall(require, "dap-core")
 	if ok then
