@@ -146,6 +146,8 @@ function Session:start(spec)
 		return nil, Err.new("invalid_spec", "spec.transport is required")
 	end
 	self.adapter = spec
+	self.exited = nil
+	self.exit_code = nil
 	-- 远程调试：adapter 说远端路径、本地 buffer 用本地路径。翻译只发生在协议边界，
 	-- store/snapshot 里永远是本地路径（否则 UI 找不到 buffer、断点对不上）。
 	self.path_map = Sourcemap.from_config(spec.arguments, spec.path_mappings or self.path_mappings)
@@ -684,6 +686,8 @@ function Session:_on_event(event, body)
 		end
 		self:_emit("session.continued", { thread_id = body.threadId, all_threads = body.allThreadsContinued })
 	elseif event == "exited" then
+		self.exited = true
+		self.exit_code = body.exitCode
 		self:_emit("session.exited", { exit_code = body.exitCode })
 	elseif event == "terminated" then
 		self:_emit("session.terminated", { restart = body.restart })

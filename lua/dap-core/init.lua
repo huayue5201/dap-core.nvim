@@ -378,6 +378,8 @@ local function session_view(s)
 			request = s.adapter.request,
 		} or nil,
 		phase = s:phase(),
+		exited = s.exited,
+		exit_code = s.exit_code,
 		capabilities = s.caps:raw(),
 		capabilities_known = s.caps:known(),
 		threads = s.threads_by_id,
