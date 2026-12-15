@@ -108,6 +108,7 @@ for _, spec in ipairs({
 	"spec_ai_context",
 	"spec_ai_tools",
 	"spec_anchor",
+	"spec_persist_anchor",
 	"spec_boundary",
 	"spec_breakpoint",
 	"spec_compound",

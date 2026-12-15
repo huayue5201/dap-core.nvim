@@ -7,22 +7,41 @@
 local Err = require("dap-core.error")
 local util = require("dap-core.util")
 local json = require("dap-core.json")
+local anchor = require("dap-core.breakpoint.anchor")
 
 local M = {}
 
 local VERSION = 1
 
---- 序列化为纯数据（不含 io）
+local function lines_cache(cache, path)
+	if cache[path] ~= nil then
+		return cache[path] or nil
+	end
+	local lines = anchor.read_lines(path)
+	cache[path] = lines or false
+	return lines
+end
+
+--- 序列化为纯数据（不含 io）：payload 只保留 persist 白名单，
+--- 另附 anchor（源码锚点）供文件变动后重新定位，不进入 DAP 协议。
 function M.dump(store, registry)
 	local out = { version = VERSION, breakpoints = {} }
+	local cache = {}
 	for _, bp in ipairs(store:list()) do
 		local d = registry:get(bp.kind)
 		if d and #d.persist > 0 then
-			table.insert(out.breakpoints, {
-				kind = bp.kind,
-				enabled = bp.enabled,
-				payload = util.pick(bp.payload, d.persist),
-			})
+			local payload = util.pick(bp.payload, d.persist)
+			local item = { kind = bp.kind, enabled = bp.enabled, payload = payload }
+			local src = type(payload.source) == "table" and payload.source.path or nil
+			if src and type(payload.line) == "number" then
+				local lines = lines_cache(cache, src)
+				local cap = lines and anchor.capture(lines, payload.line) or nil
+				item.anchor = cap or bp.anchor
+			end
+			if item.anchor == nil then
+				item.anchor = nil
+			end
+			table.insert(out.breakpoints, item)
 		end
 	end
 	return out
@@ -34,10 +53,27 @@ function M.load(store, registry, data)
 		return 0, { Err.new("invalid_persisted", "persisted breakpoints must be a table") }
 	end
 	local count, errors = 0, {}
+	local cache = {}
 	for i, item in ipairs(data.breakpoints) do
 		local kind = type(item) == "table" and item.kind or nil
 		if kind and registry:get(kind) then
-			local bp, err = store:add(kind, item.payload or {}, { enabled = item.enabled ~= false })
+			local payload = util.copy(item.payload or {})
+			local saved_anchor = type(item.anchor) == "table" and item.anchor or nil
+			local src = type(payload.source) == "table" and payload.source.path or nil
+			if src and type(payload.line) == "number" and saved_anchor then
+				local lines = lines_cache(cache, src)
+				if lines then
+					local new_line = anchor.locate(lines, payload.line, saved_anchor)
+					if new_line and new_line ~= payload.line then
+						payload.line = new_line
+					end
+					saved_anchor = anchor.capture(lines, payload.line) or saved_anchor
+				end
+			end
+			local bp, err = store:add(kind, payload, {
+				enabled = item.enabled ~= false,
+				anchor = saved_anchor,
+			})
 			if bp then
 				count = count + 1
 			elseif err and err.code ~= "duplicate" then

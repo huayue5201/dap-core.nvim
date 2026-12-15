@@ -228,7 +228,7 @@ require("dap-core").register_breakpoint_kind("assert", {
 })
 ```
 
-See `examples/assert-kind/` for a full example. Breakpoint persistence saves only each descriptor's `persist` whitelisted fields and restores them per project on restart (restored location breakpoints start as `pending`, then sync to the adapter). `hit_count` is updated from `hitBreakpointIds`.
+See `examples/assert-kind/` for a full example. Breakpoint persistence saves each descriptor's `persist` whitelisted fields plus a source anchor (line text and neighboring lines) so breakpoints relocate correctly after code edits/insertions; they are restored per project on restart (restored location breakpoints start as `pending`, then sync to the adapter). `hit_count` is updated from `hitBreakpointIds`.
 
 ## Watches
 

@@ -229,7 +229,7 @@ require("dap-core").register_breakpoint_kind("assert", {
 })
 ```
 
-完整示例见 `examples/assert-kind/`。断点持久化会自动保存各描述符 `persist` 白名单字段，重启 Neovim 后按项目恢复；位置型断点恢复后为 `pending`，会话启动后同步给 adapter。命中次数 `hit_count` 由 `hitBreakpointIds` 回写。
+完整示例见 `examples/assert-kind/`。断点持久化会自动保存各描述符 `persist` 白名单字段，并附加源码锚点（所在行文本与前后行）以在代码修改/插删行后重新定位到正确行；重启 Neovim 后按项目恢复，位置型断点恢复后为 `pending`，会话启动后同步给 adapter。命中次数 `hit_count` 由 `hitBreakpointIds` 回写。
 
 ## 监视表达式
 

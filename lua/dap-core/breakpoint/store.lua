@@ -89,6 +89,7 @@ function Store:add(kind, payload, opts)
 		adapter_id = opts.adapter_id,
 		session_id = opts.session_id,
 		sessions = {}, -- session_id -> { status, message, adapter_id }（多会话时各会话自己的答复）
+		anchor = opts.anchor,
 		created_at = opts.created_at,
 		updated_at = opts.updated_at,
 	}
