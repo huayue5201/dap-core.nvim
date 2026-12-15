@@ -121,6 +121,7 @@ for _, spec in ipairs({
 	"spec_sync",
 	"spec_var",
 	"spec_watch",
+	"spec_js_debug",
 }) do
 	print("# " .. spec)
 	dofile(here .. "/" .. spec .. ".lua")
