@@ -136,7 +136,20 @@ function M.hover(opts)
 	end
 	local ok, snap = pcall(core.snapshot)
 	if not ok or not snap or not snap.stopped then
+		if not (opts and opts.silent) then
+			vim.notify(
+				"dap-ui: 当前没有暂停，无法求值（先让程序停在断点上）",
+				vim.log.levels.INFO
+			)
+		end
 		return false
+	end
+	if not opts.expression then
+		local ft = vim.bo.filetype
+		if ft == "dap-view" or ft == "dap-repl" then
+			vim.notify("dap-ui: 请回到源码窗口再求值", vim.log.levels.INFO)
+			return false
+		end
 	end
 	local expr = opts.expression
 	if not expr or expr == "" then
