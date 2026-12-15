@@ -295,6 +295,60 @@ local function subscribe()
 	end
 end
 
+--- 把 intent 错误翻译成可读文案（纯函数，便于测试）。
+function M.error_message(err)
+	if type(err) ~= "table" then
+		return tostring(err)
+	end
+	local code = err.code
+	local msg = tostring(err.message or code or "unknown error")
+	if code == "not_stopped" then
+		return "当前没有暂停，先让程序停在断点上（F5 / <leader>dr，或断点）"
+	end
+	if code == "unsupported" then
+		local cap = err.detail and err.detail.capability
+		return "adapter 不支持该能力" .. (cap and ("（" .. tostring(cap) .. "）") or "")
+	end
+	if code == "invalid_config" then
+		local probs = err.detail and err.detail.problems
+		if type(probs) == "table" and #probs > 0 then
+			local first = probs[1]
+			return "配置校验失败：" .. tostring(first.field or "") .. " " .. tostring(first.message or "")
+		end
+		return "配置校验失败（检查字段类型/必填项，:DapCoreUI config 可编辑）"
+	end
+	if code == "invalid_payload" or code == "invalid_args" then
+		return "参数不合法：" .. msg
+	end
+	return msg
+end
+
+--- 报错：notify（带下一步提示），并返回 err 供调用方继续处理。
+function M.report_error(err)
+	if not err then
+		return nil
+	end
+	local msg = M.error_message(err)
+	if type(err) == "table" and err.code then
+		msg = "[" .. tostring(err.code) .. "] " .. msg
+	end
+	local hint = M.error_hint(msg)
+	if type(err) == "table" then
+		hint = hint or M.error_hint(tostring(err.message or ""))
+	end
+	vim.notify("dap-ui: " .. msg .. (hint and ("\n" .. hint) or ""), vim.log.levels.WARN)
+	return err
+end
+
+--- 执行 intent；失败时自动报错（原则 9），返回 result, err。
+function M.apply(intent)
+	local res, err = (cfg.core or core).apply(intent)
+	if err then
+		M.report_error(err)
+	end
+	return res, err
+end
+
 --- 常见错误 → 下一步建议（纯字符串匹配，方便测试）。
 function M.error_hint(msg)
 	msg = tostring(msg or ""):lower()
@@ -612,6 +666,12 @@ function M.commands()
 			end
 		elseif sub == "hover" then
 			M.hover()
+		elseif sub == "help" then
+			if panel and panel.help then
+				panel.help()
+			else
+				vim.notify("dap-ui: 帮助见 :help dap-core 或面板内 g?", vim.log.levels.INFO)
+			end
 		elseif sub == "step-target" then
 			M.step_into_target()
 		elseif sub == "disasm" then
@@ -705,6 +765,7 @@ function M.commands()
 				"exception-info",
 				"goto",
 				"completions",
+				"help",
 				"disasm",
 				"memory",
 				"exceptions",

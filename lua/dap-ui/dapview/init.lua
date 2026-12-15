@@ -15,6 +15,7 @@ local util = require("dap-ui.util")
 local Model = require("dap-ui.panel.model")
 local prompt = require("dap-ui.prompt")
 local repl = require("dap-ui.repl")
+local help_mod = require("dap-ui.dapview.help")
 
 local M = {}
 
@@ -47,14 +48,14 @@ local DEFAULT_ICONS = {
 }
 
 local DEFAULT_SECTIONS = {
-	watches = { label = "Watches", keymap = "W" },
-	scopes = { label = "Scopes", keymap = "S" },
-	exceptions = { label = "Exceptions", keymap = "E" },
-	breakpoints = { label = "Breakpoints", keymap = "B" },
-	threads = { label = "Threads", keymap = "T" },
+	watches = { label = "监视", keymap = "W" },
+	scopes = { label = "作用域", keymap = "S" },
+	exceptions = { label = "异常", keymap = "E" },
+	breakpoints = { label = "断点", keymap = "B" },
+	threads = { label = "线程", keymap = "T" },
 	repl = { label = "REPL", keymap = "R" },
-	sessions = { label = "Sessions", keymap = "K" },
-	console = { label = "Console", keymap = "C" },
+	sessions = { label = "会话", keymap = "K" },
+	console = { label = "输出", keymap = "C" },
 }
 
 local DEFAULT_KEYMAPS = {
@@ -936,12 +937,32 @@ function M.winbar_string(current, status)
 	return table.concat(parts, "")
 end
 
+--- 纯函数：状态栏状态文字 + 进度（progress 是 snapshot.progress 的数组）。
+function M.format_status(status, progress)
+	local out = status or ""
+	if type(progress) == "table" and #progress > 0 then
+		local p = progress[1]
+		local pct = tonumber(p.percentage)
+		local text = tostring(p.title or "进度")
+		if pct then
+			text = text .. " " .. tostring(math.floor(pct)) .. "%"
+		end
+		out = out ~= "" and (out .. " · " .. text) or text
+	end
+	return out
+end
+
 function M.refresh_winbar()
 	if not (state.win and vim.api.nvim_win_is_valid(state.win)) then
 		return
 	end
+	local st = state.status
+	local ok, s0 = pcall(snap)
+	if ok and s0 and s0.progress then
+		st = M.format_status(st, s0.progress)
+	end
 	if cfg.winbar.show then
-		vim.wo[state.win].winbar = M.winbar_string(state.section, state.status)
+		vim.wo[state.win].winbar = M.winbar_string(state.section, st)
 	else
 		vim.wo[state.win].winbar = ""
 	end
@@ -966,28 +987,33 @@ function M._on_control(idx)
 	if name == "play" then
 		local s = snap()
 		if s.stopped then
-			core_mod.apply({ type = "session.resume" })
+			apply_intent({ type = "session.resume" })
 		else
 			require("dap-ui").launch()
 		end
 	elseif name == "step_into" then
-		core_mod.apply({ type = "session.step", kind = "stepIn" })
+		apply_intent({ type = "session.step", kind = "stepIn" })
 	elseif name == "step_over" then
-		core_mod.apply({ type = "session.step", kind = "next" })
+		apply_intent({ type = "session.step", kind = "next" })
 	elseif name == "step_out" then
-		core_mod.apply({ type = "session.step", kind = "stepOut" })
+		apply_intent({ type = "session.step", kind = "stepOut" })
 	elseif name == "step_back" then
-		core_mod.apply({ type = "session.step", kind = "stepBack" })
+		apply_intent({ type = "session.step", kind = "stepBack" })
 	elseif name == "run_last" then
 		require("dap-ui.launch").launch_last()
 	elseif name == "terminate" or name == "disconnect" then
-		core_mod.apply({ type = "session.stop", reason = name == "terminate" and "terminate" or "stop" })
+		apply_intent({ type = "session.stop", reason = name == "terminate" and "terminate" or "stop" })
 	end
 end
 
 ------------------------------------------------------------------
 -- 事件与动作
 ------------------------------------------------------------------
+
+-- 统一走 dap-ui.apply：失败会 notify 错误 + 下一步提示（原则 9：帮用户识别/诊断/恢复）。
+local function apply_intent(intent)
+	return require("dap-ui").apply(intent)
+end
 
 local function save_cursor()
 	if not (state.open and state.win and vim.api.nvim_win_is_valid(state.win)) then
@@ -1138,14 +1164,14 @@ local function toggle_watch()
 		M.render()
 		return
 	end
-	core_mod.apply({ type = "watch.toggle", id = row.watch.id })
+	apply_intent({ type = "watch.toggle", id = row.watch.id })
 	M.render()
 end
 
 local function delete_watch()
 	local row = current_row()
 	if row and row.watch then
-		core_mod.apply({ type = "watch.remove", id = row.watch.id })
+		apply_intent({ type = "watch.remove", id = row.watch.id })
 		M.render()
 	end
 end
@@ -1166,7 +1192,7 @@ local function add_watch()
 		title = "添加监视表达式",
 		on_submit = function(expr)
 			if expr ~= "" then
-				core_mod.apply({ type = "watch.add", expression = expr })
+				apply_intent({ type = "watch.add", expression = expr })
 				M.render()
 			end
 		end,
@@ -1182,8 +1208,8 @@ local function edit_watch_expression()
 		title = "修改监视表达式",
 		on_submit = function(expr)
 			if expr ~= "" and expr ~= row.watch.expression then
-				core_mod.apply({ type = "watch.remove", id = row.watch.id })
-				core_mod.apply({ type = "watch.add", expression = expr })
+				apply_intent({ type = "watch.remove", id = row.watch.id })
+				apply_intent({ type = "watch.add", expression = expr })
 				M.render()
 			end
 		end,
@@ -1217,7 +1243,7 @@ local function set_variable_value()
 		fields = { { key = "value", label = "值", kind = "text", default = "" } },
 		values = { value = tostring(v.value or "") },
 		on_submit = function(values)
-			core_mod.apply({
+			apply_intent({
 				type = "variable.set",
 				variables_reference = row.parent_ref,
 				name = v.name,
@@ -1258,7 +1284,7 @@ local function add_variable_watch()
 	if type(expr) ~= "string" or expr == "" then
 		return
 	end
-	core_mod.apply({ type = "watch.add", expression = expr })
+	apply_intent({ type = "watch.add", expression = expr })
 	M.render()
 end
 
@@ -1291,9 +1317,9 @@ local function toggle_exception()
 		return
 	end
 	if row.bp then
-		core_mod.apply({ type = "breakpoint.remove", id = row.bp.id })
+		apply_intent({ type = "breakpoint.remove", id = row.bp.id })
 	else
-		core_mod.apply({
+		apply_intent({
 			type = "breakpoint.add_at",
 			anchor = { filter = row.filter.filter },
 			kind = "exception",
@@ -1312,7 +1338,7 @@ local function set_exception_condition()
 		fields = { { key = "condition", label = "条件", kind = "text", default = "" } },
 		values = { condition = tostring((row.bp.payload or {}).condition or "") },
 		on_submit = function(values)
-			core_mod.apply({
+			apply_intent({
 				type = "breakpoint.patch",
 				id = row.bp.id,
 				payload = { condition = values.condition ~= "" and values.condition or nil },
@@ -1328,7 +1354,7 @@ local function clear_exception_condition()
 	if not row or row.kind ~= "exception" or not row.bp then
 		return
 	end
-	core_mod.apply({
+	apply_intent({
 		type = "breakpoint.patch",
 		id = row.bp.id,
 		payload = {},
@@ -1348,7 +1374,7 @@ end
 local function breakpoint_delete()
 	local row = current_row()
 	if row and row.kind == "breakpoint" and row.bp then
-		core_mod.apply({ type = "breakpoint.remove", id = row.bp.id })
+		apply_intent({ type = "breakpoint.remove", id = row.bp.id })
 		M.render()
 	end
 end
@@ -1356,7 +1382,7 @@ end
 local function breakpoint_toggle()
 	local row = current_row()
 	if row and row.kind == "breakpoint" and row.bp then
-		core_mod.apply({ type = "breakpoint.toggle", id = row.bp.id })
+		apply_intent({ type = "breakpoint.toggle", id = row.bp.id })
 		M.render()
 	end
 end
@@ -1373,7 +1399,7 @@ local function breakpoint_patch(field, title)
 		values = { value = tostring(existing) },
 		on_submit = function(values)
 			local value = values.value or ""
-			core_mod.apply({
+			apply_intent({
 				type = "breakpoint.patch",
 				id = row.bp.id,
 				payload = { [field] = value ~= "" and value or nil },
@@ -1387,7 +1413,7 @@ end
 local function switch_session()
 	local row = current_row()
 	if row and row.kind == "session" and row.session then
-		core_mod.apply({ type = "session.focus", session_id = row.session.id })
+		apply_intent({ type = "session.focus", session_id = row.session.id })
 		state.model:reset()
 		state.model:sync_threads(snap())
 		state.model:load_threads()
@@ -1395,28 +1421,39 @@ local function switch_session()
 	end
 end
 
-local help_lines = {
-	"section 键位：",
-	"  W Watches   S Scopes   E Exceptions   B Breakpoints",
-	"  T Threads   R REPL     K Sessions     C Console",
-	"通用：]v 下一个 / [v 上一个 section，[V 第一个 / ]V 最后一个，q 关闭，g? 本帮助",
-	"threads：<CR> 跳转帧",
-	"scopes：<CR> 展开/折叠，s 改变量值",
-	"watches：<CR> 刷新/展开，a 添加，e 编辑，d 删除，c 复制，i 插入",
-	"breakpoints：<CR> 跳转，i 启停，d 删除，s 条件，m 日志消息",
-	"exceptions：<CR> 开关 filter，s 条件，x 清除条件",
-	"sessions：<CR> 切换会话",
-}
+--- 帮助行（当前 buffer 的真实映射 → 文本）。
+function M.help_lines()
+	local maps = {}
+	if state.buf and vim.api.nvim_buf_is_valid(state.buf) then
+		maps = vim.api.nvim_buf_get_keymap(state.buf, "n")
+	end
+	local label = state.section or cfg.winbar.default_section or ""
+	local sc = section_config(label)
+	if sc and type(sc.label) == "string" then
+		label = sc.label
+	end
+	local lines = help_mod.format(maps, "当前视图：" .. label)
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "  q 关闭 / g? 帮助；其它键位见上面（来自当前 buffer 的实际映射）"
+	return lines
+end
 
 local function show_help()
 	if vim.in_fast_event() then
 		vim.schedule(show_help)
 		return
 	end
+	local lines = M.help_lines()
 	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, help_lines)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+	vim.bo[buf].modifiable = false
+	local width = 60
+	for _, l in ipairs(lines) do
+		width = math.max(width, vim.fn.strdisplaywidth(l) + 4)
+	end
+	width = math.min(width, math.max(40, vim.o.columns - 4))
+	local height = math.min(#lines + 2, math.max(5, vim.o.lines - 4))
 	local w = vim.api.nvim_get_current_win()
-	local width, height = 60, #help_lines + 2
 	local win = vim.api.nvim_open_win(buf, true, {
 		relative = "editor",
 		anchor = "NW",
@@ -1426,14 +1463,20 @@ local function show_help()
 		height = height,
 		style = "minimal",
 		border = "rounded",
+		title = " dap-view 帮助 ",
+		title_pos = "center",
 	})
-	vim.keymap.set("n", "q", function()
+	local function close()
 		pcall(vim.api.nvim_win_close, win, true)
-	end, { buffer = buf })
-	vim.keymap.set("n", "<Esc>", function()
-		pcall(vim.api.nvim_win_close, win, true)
-	end, { buffer = buf })
+	end
+	vim.keymap.set("n", "q", close, { buffer = buf, desc = "关闭帮助" })
+	vim.keymap.set("n", "<Esc>", close, { buffer = buf, desc = "关闭帮助" })
+	vim.keymap.set("n", "g?", close, { buffer = buf, desc = "关闭帮助" })
 	pcall(vim.api.nvim_set_current_win, w)
+end
+
+function M.help()
+	show_help()
 end
 
 ------------------------------------------------------------------
@@ -1922,7 +1965,7 @@ function M.data_breakpoint(row)
 			M.dump("dataBreakpointInfo", "adapter 没有为这个变量提供 dataId", true)
 			return
 		end
-		local r = core_mod.apply({
+		local r = apply_intent({
 			type = "breakpoint.add",
 			kind = "data",
 			payload = { data_id = body.dataId, access_type = "write", label = tostring(name) },
@@ -2110,7 +2153,7 @@ function M.edit_breakpoint(bp)
 					unset[#unset + 1] = key
 				end
 			end
-			core_mod.apply({ type = "breakpoint.patch", id = bp.id, payload = patch, unset = unset })
+			apply_intent({ type = "breakpoint.patch", id = bp.id, payload = patch, unset = unset })
 			M.render()
 		end,
 	})

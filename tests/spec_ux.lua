@@ -154,3 +154,41 @@ describe("dap-ui.util.eval_hint", function()
 		assert_eq(nil, util.eval_hint("some other error"))
 	end)
 end)
+
+describe("尼尔森原则相关纯函数", function()
+	local dv = require("dap-ui.dapview")
+	local help_mod = require("dap-ui.dapview.help")
+	local ui = require("dap-ui")
+
+	it("帮助按真实键位生成并去掉内部前缀", function()
+		local lines = help_mod.format({
+			{ lhs = "q", desc = "dap-view: 关闭" },
+			{ lhs = "a", desc = "dap-view: 添加" },
+			{ lhs = "z", desc = "" },
+		}, "当前视图：监视")
+		assert_eq("当前视图：监视", lines[1])
+		local body = table.concat(lines, "\n")
+		assert_true(body:find("添加", 1, true) ~= nil)
+		assert_true(body:find("关闭", 1, true) ~= nil)
+		assert_false(body:find("dap-view:", 1, true) ~= nil)
+		assert_eq(3, #lines)
+	end)
+
+	it("状态文字附带进度百分比", function()
+		assert_eq("已暂停", dv.format_status("已暂停", {}))
+		assert_eq("运行中 · 下载 42%", dv.format_status("运行中", { { title = "下载", percentage = 42.7 } }))
+		assert_eq("编译", dv.format_status("", { { title = "编译" } }))
+	end)
+
+	it("错误码翻译成可执行的中文文案", function()
+		local ui2 = require("dap-ui")
+		assert_true(ui2.error_message({ code = "not_stopped" }):find("停", 1, true))
+		local u = ui2.error_message({ code = "unsupported", detail = { capability = "supportsGotoTargetsRequest" } })
+		assert_true(u:find("supportsGotoTargetsRequest", 1, true) ~= nil)
+		local c = ui2.error_message({
+			code = "invalid_config",
+			detail = { problems = { { field = "program", message = "required" } } },
+		})
+		assert_true(c:find("program", 1, true) and c:find("required", 1, true))
+	end)
+end)

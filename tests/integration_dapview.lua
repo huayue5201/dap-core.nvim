@@ -81,9 +81,9 @@ local function text()
 end
 
 local winbar = vim.wo[win].winbar or ""
-check(winbar:find("Watches [W]", 1, true) ~= nil, "winbar 有 Watches [W]")
-check(winbar:find("Breakpoints [B]", 1, true) ~= nil, "winbar 有 Breakpoints [B]")
-check(winbar:find("Console [C]", 1, true) ~= nil, "winbar 有 Console [C]")
+check(winbar:find("监视 [W]", 1, true) ~= nil, "winbar 有 Watches [W]")
+check(winbar:find("断点 [B]", 1, true) ~= nil, "winbar 有 Breakpoints [B]")
+check(winbar:find("输出 [C]", 1, true) ~= nil, "winbar 有 Console [C]")
 check(winbar:find("DapViewTabSelected", 1, true) ~= nil, "选中标签有高亮")
 
 -- 线程 section：线程行 + 缩进帧行

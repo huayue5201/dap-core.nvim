@@ -404,3 +404,20 @@ AI 侧：它拿到的是同一份 `snapshot()`，能做的操作正好是 `apply
 - `stopped.highlight` / `stopped.hl_group` / `stopped.priority`：停住行高亮颜色与优先级。
 - `dapview.icons` / `dapview.highlights`（逻辑名或 `DapView*` 组名）/ `dapview.windows` / `dapview.winbar`。
 - 默认高亮都用 `default = true` 定义，`:hi` 先把用户颜色放进去不会被覆盖；setup 里显式传的强制生效。
+
+## 交互原则（尼尔森十大原则落地清单）
+
+所有交互改动的验收标准：逐条对照下表，找不到落点的交互不新增。
+
+| 原则 | 本插件的具体落点 |
+| --- | --- |
+| 1 系统状态可见性 | 启动即打开面板并把状态写到 winbar（`启动中… / 运行中 / 已暂停 / 已退出（exit code N）/ 已结束 / 启动失败（stage）`）；`snapshot.progress` 显示为 `运行中 · 任务 42%`（`dapview.format_status`）；断点行有 sign + 行尾条件/命中次数；REPL 有 `dap> ` 提示符 |
+| 2 系统与真实世界一致 | 统一中文界面用词（监视 / 作用域 / 异常 / 断点 / 线程 / 会话 / 输出），与命令、报错、文档一致；错误里直接用用户熟悉的词（"先让程序停在断点上"） |
+| 3 用户控制与自由 | `Esc`/`q` 关闭 prompt/帮助/hover/面板；prompt 可取消；`<C-s>` 提交；终止/重启随时可用；面板关闭不丢断点与状态；`g?` 随时看帮助 |
+| 4 一致性与标准 | 所有写操作走 `core.apply`，失败统一 `dap-ui.apply` → `report_error`（WARN + 提示）；同一动作在不同布局用同一语义（`<CR>` 展开/跳转，`a` 添加，`e` 编辑，`d` 删除，`q` 关闭） |
+| 5 防错 | 配置在启动前走 schema 校验（必填/类型/枚举）；能力门禁（不支持的请求直接拒绝并解释）；表单回填现值、历史可翻、输入框挂补全；临时断点自动回收 |
+| 6 识别而非回忆 | `g?` 帮助从当前 buffer 的真实键位映射生成（`dapview/help.lua`），不会和实际键位漂移；winbar 常驻显示 section 键位 `[W] [S] …`；`:DapCoreUI` 带补全 |
+| 7 灵活高效 | F5/F9/F10/F11/F6、`]B`/`[B`、`<leader>d*` 全套可配（`keymaps.apply`）；多会话/多配置 picker；`<F9>` 在面板里也能切 |
+| 8 美观简约 | 单一 dapview 窗口 + winbar 标签；prompt 单父窗 + 字段框；hover 浮窗只给表达式/值/类型；空状态给出原因而不是空屏幕 |
+| 9 帮助识别诊断恢复 | 错误统一 `[code] 文案` + `error_hint` 下一步建议（路径不存在→cargo build、adapter 未装→checkhealth、超时→wire 日志、Rust 无调试信息→Cargo profile 提示）；`launch` 失败保留面板与 console 输出，不自动关闭面板 |
+| 10 帮助与文档 | `g?` 上下文帮助、`:DapCoreUI help`、`:checkhealth dap-core`、`:help dap-core`、README 快速上手与 UI-DESIGN 本表 |
