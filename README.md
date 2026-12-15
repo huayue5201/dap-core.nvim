@@ -192,7 +192,10 @@ require("dap-ui").setup({
     icons = { breakpoint = "●", pending = "", disabled = "", expanded = "󰅀 ", collapsed = "󰅂 " },
     highlights = { FileName = "#c8c8c8", TabSelected = "TabLineSel", FrameCurrent = { fg = "#e5c07b" } },
     windows = { position = "below", size = 0.25 },
-    winbar = { show = true, default_section = "watches", show_keymap_hints = true },
+    winbar = {
+      show = true, default_section = "watches", show_keymap_hints = true,
+      controls = { enabled = true, position = "right" }, -- 鼠标可点的步进/继续/终止按钮条
+    },
   },
 })
 ```

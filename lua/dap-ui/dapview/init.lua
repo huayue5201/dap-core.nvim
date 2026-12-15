@@ -101,7 +101,7 @@ local cfg = {
 		show_keymap_hints = true,
 		separators = nil,
 		base_sections = DEFAULT_SECTIONS,
-		controls = { enabled = false, position = "right" },
+		controls = { enabled = true, position = "right" },
 	},
 	windows = { size = 0.25, position = "below" },
 	icons = DEFAULT_ICONS,
