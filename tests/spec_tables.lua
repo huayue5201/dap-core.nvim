@@ -22,7 +22,6 @@ describe("plain tables: adapters", function()
 		assert_eq("d", sp.transport.command)
 	end)
 
-
 	it("supports nvim-dap style server+executable and ${port} placeholder", function()
 		local n = Adapters.normalize("demo-nvim", {
 			type = "server",
@@ -43,12 +42,20 @@ describe("plain tables: adapters", function()
 			program = function()
 				return "/tmp/" .. "demo"
 			end,
-			nested = { fn = function() return "${workspaceFolder}/x" end },
+			nested = {
+				fn = function()
+					return "${workspaceFolder}/x"
+				end,
+			},
 		}, { workspace_folder = "/w" })
 		assert_eq(nil, err)
 		assert_eq("/tmp/demo", v.program)
 		assert_eq("/w/x", v.nested.fn)
-		local _, ferr = require("dap-core.config").substitute({ program = function() error("boom") end }, {})
+		local _, ferr = require("dap-core.config").substitute({
+			program = function()
+				error("boom")
+			end,
+		}, {})
 		assert_eq("config_function_failed", ferr and ferr.code)
 	end)
 

@@ -53,7 +53,7 @@ function M.check()
 	if #defs == 0 then
 		health.warn("no adapters registered")
 	else
-		health.info("adapter: " .. tostring(#defs))
+		health.info("Adapters: " .. tostring(#defs))
 	end
 	for _, name in ipairs({ "python3", "debugpy", "node", "go", "dlv", "rustc" }) do
 		if vim.fn.executable(name) == 1 then
