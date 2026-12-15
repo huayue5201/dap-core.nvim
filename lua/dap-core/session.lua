@@ -148,6 +148,7 @@ function Session:start(spec)
 	self.adapter = spec
 	self.exited = nil
 	self.exit_code = nil
+	self._stop_reason = nil
 	-- 远程调试：adapter 说远端路径、本地 buffer 用本地路径。翻译只发生在协议边界，
 	-- store/snapshot 里永远是本地路径（否则 UI 找不到 buffer、断点对不上）。
 	self.path_map = Sourcemap.from_config(spec.arguments, spec.path_mappings or self.path_mappings)
@@ -688,7 +689,12 @@ function Session:_on_event(event, body)
 	elseif event == "exited" then
 		self.exited = true
 		self.exit_code = body.exitCode
-		self:_emit("session.exited", { exit_code = body.exitCode })
+		self:_emit("session.exited", {
+			exit_code = body.exitCode,
+			-- 非 nil 表示是我们主动结束（stop/terminate/restart/disconnect），
+			-- adapter 杀进程常报 signal 9 / 非零退出码，UI 不应把它当异常提示。
+			stop_reason = self._stop_reason,
+		})
 	elseif event == "terminated" then
 		self:_emit("session.terminated", { restart = body.restart })
 		if not self.state:is("terminated") then
@@ -915,6 +921,7 @@ end
 ---@param opts { terminate_debuggee:boolean?, restart:boolean?, on_closed:fun()? }?
 function Session:stop(reason, opts)
 	opts = opts or {}
+	self._stop_reason = reason or "client_disconnect"
 	if opts.on_closed then
 		self:once_closed(opts.on_closed)
 	end
@@ -961,6 +968,7 @@ function Session:_reset()
 	self._gen = self._gen + 1
 	self._closed = false
 	self._restarting = false
+	self._stop_reason = nil
 	self.protocol = nil
 	self.transport = nil
 	self.threads_by_id = {}

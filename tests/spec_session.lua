@@ -264,6 +264,29 @@ describe("session.stop", function()
 		assert_eq("detached", s:phase())
 		assert_true(s._closed)
 	end)
+
+	it("marks user-initiated exits with stop_reason", function()
+		local s = make_session()
+		local payload
+		s.bus:on("session.exited", function(p)
+			payload = p
+		end)
+		s:stop("terminate")
+		s:_on_event("exited", { exitCode = 9 })
+		assert_eq(9, payload.exit_code)
+		assert_eq("terminate", payload.stop_reason)
+	end)
+
+	it("leaves stop_reason nil when the debuggee exits on its own", function()
+		local s = make_session()
+		local payload
+		s.bus:on("session.exited", function(p)
+			payload = p
+		end)
+		s:_on_event("exited", { exitCode = 0 })
+		assert_eq(0, payload.exit_code)
+		assert_eq(nil, payload.stop_reason)
+	end)
 end)
 
 describe("session.restart", function()
