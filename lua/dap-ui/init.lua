@@ -238,16 +238,21 @@ local function subscribe()
 			panel.on_event("session.stopped", payload)
 		end
 	end)
-	-- 启动失败 / 协议错误：必须让用户看到，否则像"按了没反应"
+	-- 启动失败 / 协议错误：必须让用户看到，并给出下一步建议，否则像"按了没反应"
 	on("session.error", function(payload)
 		local err = payload and payload.err
 		local msg = type(err) == "table" and (err.message or err.code) or tostring(err or "unknown error")
 		local stage = payload and payload.stage or "debug"
+		local hint = M.error_hint(msg)
+		if payload and type(payload) == "table" then
+			payload.hint = hint
+		end
 		util.schedule(function()
-			vim.notify(
-				"dap-ui: 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg),
-				vim.log.levels.ERROR
-			)
+			local text = "dap-ui: 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg)
+			if hint then
+				text = text .. "\n" .. hint
+			end
+			vim.notify(text, vim.log.levels.ERROR)
 		end)
 		if panel then
 			panel.on_event("session.error", payload)
@@ -285,6 +290,35 @@ local function subscribe()
 			end
 		end)
 	end
+end
+
+--- 常见错误 → 下一步建议（纯字符串匹配，方便测试）。
+function M.error_hint(msg)
+	msg = tostring(msg or ""):lower()
+	if msg:find("does not exist", 1, true) or msg:find("no such file or directory", 1, true) then
+		if msg:find("target/debug", 1, true) or msg:find("program", 1, true) or msg:find(".dSYM", 1, true) then
+			return "提示：检查配置里的 program 路径；Rust 先执行 cargo build，C/C++ 先编译；路径不对可用 :DapCoreUI config 重新选择配置。"
+		end
+		return "提示：配置里的路径不存在；检查 cwd / program；:checkhealth dap-core 可查看工具链。"
+	end
+	if msg:find("not found", 1, true) or msg:find("enoent", 1, true) or msg:find("eacces", 1, true) then
+		return "提示：adapter 或程序未安装/不在 PATH；运行 :checkhealth dap-core 检查，或安装对应调试器。"
+	end
+	if
+		msg:find("connection refused", 1, true)
+		or msg:find("econnrefused", 1, true)
+		or msg:find("tunnel", 1, true)
+		or msg:find("timeout", 1, true)
+	then
+		return "提示：adapter 没起来或端口/网络不对；看 :DapCoreUI log 的 wire 日志，确认启动命令与端口。"
+	end
+	if msg:find("protocol_closed", 1, true) or msg:find("exited", 1, true) or msg:find("request failed", 1, true) then
+		return "提示：adapter 异常退出或拒绝了请求；看 :DapCoreUI log（<leader>dl）的 wire 日志排查。"
+	end
+	if msg:find("unresolved_input", 1, true) then
+		return "提示：缺少 ${input:...} 的值，重启后会弹表单，或在 launch.json 的 inputs 里给 default。"
+	end
+	return nil
 end
 
 local function autocmds()

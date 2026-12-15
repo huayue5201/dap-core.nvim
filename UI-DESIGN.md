@@ -292,7 +292,7 @@ adapter 那边收到的仍是 `supportsRunInTerminalRequest = false`（debugpy �
 | ~~同一时间只有一个活跃会话~~ | ~~无法同时调 py + go~~ | 已落地：`snapshot().sessions` 多会话、`session_id` 指定目标、`bp.sessions` 按会话状态 |
 | 断点不能只投给某个会话 | 多会话时全量广播 | 断点对象共享，但按会话记录答复；"只给 A 会话"仍属 UI 的会话策略，core 未提供 |
 | ~~exception 断点不是 kind~~ | ~~只能走 `session:set_exception_breakpoints`~~ | 已落地：`exception` kind + 组级 `payload` / `batch` |
-| ~~断点不落盘~~ | ~~重启 nvim 后断点消失~~ | 已落地：`setup{ breakpoint_file }` / `save_breakpoints` / `load_breakpoints`（只存意图） |
+| ~~断点不落盘~~ | ~~重启 nvim 后断点消失~~ | 已落地：`setup{ breakpoint_file }` / `save_breakpoints` / `load_breakpoints`（只存意图）；按项目自动持久化见 `dap-ext.breakpoint_state.setup()` |
 | ~~无 adapter 注册表~~ | ~~调用方每次都要写完整 `spec`~~ | 已落地：`core.register_adapter` + `core.launch(name)` + `${...}` 变量替换 |
 | 无反汇编/内存视图 | instruction / data 断点只能靠 API 建 | 属 UI 阶段，core 不需要知道 |
 | `startDebugging`（子会话）未实现 | js-debug 的子进程调试不可用 | 反向请求已回失败，adapter 走降级；多会话落地后再接 |

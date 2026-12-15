@@ -349,6 +349,7 @@ end
 local function session_view(s)
 	return {
 		id = s.id,
+		name = s.config_name,
 		parent_id = s.parent_id,
 		compound = s.compound,
 		adapter = s.adapter and {

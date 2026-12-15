@@ -59,7 +59,12 @@ local DEFAULT_SECTIONS = {
 
 local DEFAULT_KEYMAPS = {
 	threads = { jump_to_frame = { "<CR>", "<2-LeftMouse>" } },
-	scopes = { toggle = { "<CR>", "<2-LeftMouse>" }, set_value = "s" },
+	scopes = {
+		toggle = { "<CR>", "<2-LeftMouse>" },
+		set_value = "s",
+		copy_value = "y",
+		add_watch = "w",
+	},
 	watches = {
 		toggle = { "<CR>", "<2-LeftMouse>" },
 		copy_value = "c",
@@ -77,6 +82,7 @@ local DEFAULT_KEYMAPS = {
 		set_log_message = "m",
 		jump_to_breakpoint = { "<CR>", "<2-LeftMouse>" },
 	},
+	console = { clear = "c", copy_value = "y", filter = "/" },
 	base = {
 		next_view = "]v",
 		prev_view = "[v",
@@ -116,6 +122,7 @@ local state = {
 	output_scheduled = false,
 	status = nil,
 	had_stop = false,
+	console_filter = nil,
 }
 
 M.cfg = cfg
@@ -656,6 +663,9 @@ local function render_sessions()
 		else
 			label = tostring(adapter or "?")
 		end
+		if type(sess.name) == "string" and sess.name ~= "" then
+			label = sess.name .. " (" .. label .. ")"
+		end
 		local text = (current and "● " or "  ") .. label .. "  " .. tostring(sess.phase or "?")
 		if sess.id then
 			text = text .. "  [" .. tostring(sess.id):gsub("^session%-", "") .. "]"
@@ -680,16 +690,23 @@ local function render_console()
 		return
 	end
 	local lines, hls = {}, {}
+	local needle = state.console_filter and state.console_filter:lower() or nil
 	for _, row in ipairs(console) do
 		local text = row.text or ""
-		local idx = #lines
-		lines[#lines + 1] = text
-		if row.kind == "error" then
-			hls[#hls + 1] = { idx, 0, -1, "DapViewWatchError" }
-		elseif row.kind == "muted" then
-			hls[#hls + 1] = { idx, 0, -1, "DapViewVirtualText" }
+		if not needle or text:lower():find(needle, 1, true) then
+			local idx = #lines
+			lines[#lines + 1] = text
+			if row.kind == "error" then
+				hls[#hls + 1] = { idx, 0, -1, "DapViewWatchError" }
+			elseif row.kind == "muted" then
+				hls[#hls + 1] = { idx, 0, -1, "DapViewVirtualText" }
+			end
+			state.rows[idx + 1] = { kind = "console" }
 		end
-		state.rows[idx + 1] = { kind = "console" }
+	end
+	if #lines == 0 then
+		empty_view(needle and ('没有匹配 "' .. needle .. '" 的输出') or "No output")
+		return
 	end
 	set_lines(state.buf, lines, hls)
 end
@@ -1121,6 +1138,62 @@ local function set_variable_value()
 	})
 end
 
+local function copy_scope_value()
+	local row = current_row()
+	if not row then
+		return
+	end
+	local value
+	if row.kind == "var" and row.variable then
+		value = row.variable.value
+	elseif row.kind == "scope" and row.scope then
+		value = row.scope.name
+	end
+	if value == nil then
+		return
+	end
+	local text = tostring(value)
+	pcall(vim.fn.setreg, "+", text)
+	vim.notify("dap-view: 已复制 " .. text, vim.log.levels.INFO)
+end
+
+local function add_variable_watch()
+	local row = current_row()
+	if not row or row.kind ~= "var" or not row.variable then
+		return
+	end
+	local v = row.variable
+	local expr = v.evaluateName or v.name
+	if type(expr) ~= "string" or expr == "" then
+		return
+	end
+	core_mod.apply({ type = "watch.add", expression = expr })
+	M.render()
+end
+
+local function clear_console()
+	state.model:console_clear()
+	M.render()
+end
+
+local function copy_console_line()
+	local lnum = vim.api.nvim_win_get_cursor(state.win)[1]
+	local text = vim.api.nvim_buf_get_lines(state.buf, lnum - 1, lnum, false)[1] or ""
+	pcall(vim.fn.setreg, "+", text)
+	vim.notify("dap-view: 已复制", vim.log.levels.INFO)
+end
+
+local function filter_console()
+	local current = state.console_filter or ""
+	vim.ui.input({ prompt = "过滤 Console（空 = 清除）: ", default = current }, function(input)
+		if input == nil then
+			return
+		end
+		state.console_filter = input ~= "" and input or nil
+		M.render()
+	end)
+end
+
 local function toggle_exception()
 	local row = current_row()
 	if not row or row.kind ~= "exception" then
@@ -1320,6 +1393,8 @@ local function attach_section_keys(buf)
 	elseif state.section == "scopes" then
 		map(buf, "n", cfg.keymaps.scopes.toggle, toggle_variable_or_scope, "dap-view: 展开/折叠")
 		map(buf, "n", cfg.keymaps.scopes.set_value, set_variable_value, "dap-view: 改变量值")
+		map(buf, "n", cfg.keymaps.scopes.copy_value, copy_scope_value, "dap-view: 复制值")
+		map(buf, "n", cfg.keymaps.scopes.add_watch, add_variable_watch, "dap-view: 加为监视")
 	elseif state.section == "watches" then
 		map(buf, "n", cfg.keymaps.watches.toggle, toggle_watch, "dap-view: 刷新/展开")
 		map(buf, "n", cfg.keymaps.watches.copy_value, copy_value, "dap-view: 复制值")
@@ -1343,6 +1418,17 @@ local function attach_section_keys(buf)
 		map(buf, "n", cfg.keymaps.exceptions.clear_condition, clear_exception_condition, "dap-view: 清除异常条件")
 	elseif state.section == "sessions" then
 		map(buf, "n", cfg.keymaps.sessions.switch_session, switch_session, "dap-view: 切换会话")
+	elseif state.section == "console" then
+		local ck = cfg.keymaps.console or {}
+		if ck.clear then
+			map(buf, "n", ck.clear, clear_console, "dap-view: 清空 Console")
+		end
+		if ck.copy_value then
+			map(buf, "n", ck.copy_value, copy_console_line, "dap-view: 复制当前行")
+		end
+		if ck.filter then
+			map(buf, "n", ck.filter, filter_console, "dap-view: 过滤 Console")
+		end
 	end
 end
 
@@ -1589,6 +1675,24 @@ function M.on_event(event, payload)
 	elseif event == "session.started" then
 		state.status = "运行中"
 		state.model:reset()
+		local s0 = snap()
+		local sess = s0 and s0.sessions and s0.sessions[1]
+		local at = sess and sess.adapter and (sess.adapter.type or sess.adapter.name) or ""
+		if (tostring(at):find("lldb", 1, true) or at == "codelldb") and tostring(at):find("debugpy") == nil then
+			local seen = false
+			for _, row in ipairs(state.model.console or {}) do
+				if tostring(row.text or ""):find("lldb-dap 的 Console", 1, true) then
+					seen = true
+					break
+				end
+			end
+			if not seen then
+				state.model:console_append(
+					"提示：lldb-dap 的 Console 是命令模式：表达式写 ?expr，命令直接输入（如 bt / frame variable）",
+					"muted"
+				)
+			end
+		end
 		-- 启动后立刻把面板打开（即使还没停到断点），否则进程秒退时用户什么也看不到
 		if cfg.auto_open and not M.is_open() then
 			M.open()
@@ -1599,7 +1703,11 @@ function M.on_event(event, payload)
 		local msg = type(err) == "table" and (err.message or err.code) or tostring(err or "unknown error")
 		local stage = payload and payload.stage or "debug"
 		state.status = "启动失败（" .. tostring(stage) .. "）"
-		state.model:console_append("✕ 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg), "error")
+		local line = "✕ 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg)
+		if payload and payload.hint then
+			line = line .. "\n  " .. tostring(payload.hint)
+		end
+		state.model:console_append(line, "error")
 		if cfg.auto_open and not M.is_open() then
 			M.open()
 		end
@@ -1951,6 +2059,7 @@ function M.setup(opts, core)
 	opts = opts or {}
 	state.status = nil
 	state.had_stop = false
+	state.console_filter = nil
 	state.core = core or core_mod
 	state.model = Model.new(state.core)
 	state.model:on_change(function()

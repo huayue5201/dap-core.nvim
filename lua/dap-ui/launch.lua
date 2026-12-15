@@ -163,7 +163,18 @@ function M.pick(cb, opts)
 		names[i] = c.name
 	end
 	util.schedule(function()
-		vim.ui.select(names, { prompt = opts.prompt or "启动配置", kind = "dap-configuration" }, function(choice)
+		vim.ui.select(names, {
+			prompt = opts.prompt or "启动配置",
+			kind = "dap-configuration",
+			format_item = function(item)
+				for _, c in ipairs(require("dap-core").snapshot().configurations or {}) do
+					if c.name == item then
+						return item .. "  [" .. tostring(c.type or "?") .. "/" .. tostring(c.request or "launch") .. "]"
+					end
+				end
+				return item
+			end,
+		}, function(choice)
 			if not choice then
 				return
 			end

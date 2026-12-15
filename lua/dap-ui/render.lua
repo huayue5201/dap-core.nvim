@@ -136,6 +136,40 @@ function M.count_label(row)
 	return nil
 end
 
+local function short_text(s, max)
+	s = tostring(s):gsub("\n", " ")
+	if max and #s > max then
+		s = s:sub(1, max - 1) .. "…"
+	end
+	return s
+end
+
+--- 断点行尾提示（条件 / 命中条件 / 日志消息 / 命中次数）。
+---@param bp table
+---@return string?
+function M.breakpoint_vtext(bp)
+	local p = type(bp) == "table" and (bp.payload or {}) or {}
+	local parts = {}
+	if bp.enabled ~= false then
+		if p.condition ~= nil and tostring(p.condition) ~= "" then
+			parts[#parts + 1] = "cond: " .. short_text(p.condition, 32)
+		end
+		if p.hit_condition ~= nil and tostring(p.hit_condition) ~= "" then
+			parts[#parts + 1] = "hit: " .. short_text(p.hit_condition, 16)
+		end
+		if p.log_message ~= nil and tostring(p.log_message) ~= "" then
+			parts[#parts + 1] = "log: " .. short_text(p.log_message, 32)
+		end
+	end
+	if type(bp.hit_count) == "number" and bp.hit_count > 0 then
+		parts[#parts + 1] = "×" .. tostring(bp.hit_count)
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return table.concat(parts, " · ")
+end
+
 --- stopped 行的高亮指令。
 ---@param frame { path:string?, line:integer? }?
 ---@return table? { path, line, hl }
@@ -160,17 +194,22 @@ function M.status_text(snap)
 		return ""
 	end
 	local phase = s.phase or "idle"
+	local base = ""
 	if phase == "stopped" then
 		local st = s.stopped or {}
-		return "⏸ " .. (st.reason or "paused")
+		base = "⏸ " .. (st.reason or "paused")
+	elseif phase == "running" then
+		base = "▶ running"
+	elseif phase == "initializing" or phase == "configuring" then
+		base = "… " .. phase
 	end
-	if phase == "running" then
-		return "▶ running"
+	if base == "" then
+		return ""
 	end
-	if phase == "initializing" or phase == "configuring" then
-		return "… " .. phase
+	if type(s.name) == "string" and s.name ~= "" then
+		return base .. " · " .. s.name
 	end
-	return ""
+	return base
 end
 
 return M

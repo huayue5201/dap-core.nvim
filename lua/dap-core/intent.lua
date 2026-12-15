@@ -712,6 +712,7 @@ function M.apply(ctx, intent)
 			target = ctx.new_session()
 		end
 		ctx.session = target
+		target.config_name = intent.name or (type(cfg) == "table" and cfg.name) or intent.adapter
 		local ok, serr = target:start(spec)
 		if not ok then
 			return nil, serr

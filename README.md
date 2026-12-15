@@ -343,6 +343,13 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 
 符号：`●` verified、`◐` pending、`✕` rejected、`!` error、`⊘` unsupported、`○` disabled；
 同一行多个断点合成一个 sign 并在行尾显示 `×n`（取最需要注意的状态）。
+行尾还会显示断点附加信息：`cond: ...` / `hit: ...` / `log: ...` / `×命中次数`（中英文混排按宽度截断）。
+
+断点持久化：`require("dap-ext.breakpoint_state").setup()` 会在
+`stdpath("state")/dap-core/breakpoints/<项目名-hash>.json` 按项目自动存取断点（只存用户意图），
+切换项目（`DirChanged`）自动保存旧项目、载入新项目；重启 Neovim 后断点与条件/日志点都会恢复。
+启动/退出/失败都有 `vim.notify` 提示，失败时给下一步建议（program 不存在 → 先构建，
+adapter 不在 PATH → `:checkhealth dap-core`，连接失败/协议断开 → 看 `:DapCoreUI log` 的 wire 日志）。
 
 面板：一个窗口、winbar 切 section（`栈` / `断点`），停止时自动开、不抢焦点。
 `栈` 里是线程 → 栈帧 → 作用域 → 变量，变量按需查询（展开才 `variables`，不预取整棵树）；
@@ -352,7 +359,9 @@ require("dap-ui").commands()  -- :DapCoreUI enable|disable|toggle|refresh|open|c
 `layout = "dapview"`（复刻 nvim-dap-view）：底部单窗口，winbar 标签页 `Watches [W]  Scopes [S]  Exceptions [E]
 Breakpoints [B]  Threads [T]  REPL [R]  Sessions [K]  Console [C]`，可点击；`]v`/`[v` 切换、`[V`/`]V` 首尾、
 `g?` 帮助、`q` 关闭。各 section 键位与 nvim-dap-view 一致：`<CR>` 展开/跳转，watches 的 `a`/`e`/`d`/`c`，
-breakpoints 的 `i`/`d`/`s`/`m`，scopes 的 `s`（改变量值），exceptions 的 `s`/`x`，REPL 的 `R` 复用持久 REPL buffer。
+breakpoints 的 `i`/`d`/`s`/`m`，scopes 的 `s`（改变量值）/`y`（复制值）/`w`（加为监视），exceptions 的 `s`/`x`，
+console 的 `c`（清空）/`y`（复制当前行）/`/`（过滤输出），REPL 的 `R` 复用持久 REPL buffer。
+winbar 右侧显示会话状态（启动中/运行中/已暂停/已退出/已结束/启动失败）；无断点秒退时面板保留在 Console 方便看输出与退出码。
 跳帧默认把光标挪到源码窗口但焦点留在面板（`jump_to_frame = false` 可关）。
 
 行内值：停住时取当前帧的 `Locals` 作用域，把变量贴到它在这个 buffer 里第一次出现的行

@@ -89,17 +89,33 @@ function M.apply(list)
 	M.clear()
 	local rows = render.breakpoint_rows(list)
 	local hl = {}
+	local by_id = {}
+	for _, bp in ipairs(list or {}) do
+		by_id[bp.id] = bp
+	end
 
 	for _, row in ipairs(rows) do
 		local bufnr = buf_for(row.path)
 		if bufnr then
+			local chunks = {}
 			local label = render.count_label(row)
+			if label then
+				chunks[#chunks + 1] = { label, "DapCoreBreakpointCount" }
+			end
+			for _, id in ipairs(row.ids or {}) do
+				local bp = by_id[id]
+				local vt = bp and render.breakpoint_vtext(bp)
+				if vt then
+					chunks[#chunks + 1] = { " " .. vt, "DapCoreBreakpointVText" }
+				end
+			end
+			local virt_text = (#chunks > 0) and chunks or nil
 			local ok, mark = pcall(vim.api.nvim_buf_set_extmark, bufnr, namespace(), row.line - 1, 0, {
 				sign_text = row.text,
 				sign_hl_group = row.hl,
 				priority = row.priority,
-				virt_text = label and { { label, "DapCoreBreakpointCount" } } or nil,
-				virt_text_pos = label and "eol" or nil,
+				virt_text = virt_text,
+				virt_text_pos = virt_text and "eol" or nil,
 			})
 			if ok then
 				tracked[bufnr] = true
@@ -123,6 +139,7 @@ function M.apply(list)
 		DapCoreBreakpointUnsupported = { fg = "#7f8c8d" },
 		DapCoreBreakpointDisabled = { fg = "#5c6370" },
 		DapCoreBreakpointCount = { fg = "#7f8c8d" },
+		DapCoreBreakpointVText = { link = "Comment" },
 		DapCoreBreakpointKindColumn = { fg = "#98c379" },
 		DapCoreBreakpointKindFunction = { fg = "#56b6c2" },
 		DapCoreBreakpointKindData = { fg = "#c678dd" },
