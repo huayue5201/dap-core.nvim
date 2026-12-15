@@ -78,6 +78,15 @@ check(seen_tab and seen_s_tab and seen_cr and seen_esc, "Tab/S-Tab/CR/Esc 键位
 -- 切换焦点
 prompt.focus(2)
 check(vim.api.nvim_get_current_win() == st.windows[2].win, "focus(2) 切到第二个输入框")
+-- 回归：切换焦点后父容器仍锚定在原来的窗口，不会改成锚定当前子窗（否则浮窗散乱）
+local _, pcfg = pcall(vim.api.nvim_win_get_config, st.parent)
+local anchored_to_child = false
+for _, w in ipairs(st.windows) do
+	if pcfg and pcfg.win == w.win then
+		anchored_to_child = true
+	end
+end
+check(not anchored_to_child, "父容器不锚定到输入框", pcfg and tostring(pcfg.win))
 local b1 = vim.api.nvim_win_get_config(st.windows[1].win).border
 local b2 = vim.api.nvim_win_get_config(st.windows[2].win).border
 check(border_hl(b2) ~= border_hl(b1), "换焦点后边框高亮跟着走")

@@ -247,13 +247,9 @@ local function relayout()
 			y = y + h + 2
 		end
 	end
-	pcall(vim.api.nvim_win_set_config, state.parent, {
-		relative = "cursor",
-		row = 1,
-		col = 1,
-		width = state.width + 6,
-		height = math.max(3, y + 1),
-	})
+	-- 只改高度：relative="cursor" 会被归一化成锚定当前窗口，焦点在子窗时
+	-- 重设 parent 的相对位置会让父子互相锚定（浮窗散乱/嵌套错乱）。
+	pcall(vim.api.nvim_win_set_height, state.parent, math.max(3, y + 1))
 end
 
 local function update_borders()
@@ -487,7 +483,7 @@ function M._open(opts)
 			width = math.max(width, vim.fn.strdisplaywidth(l) + 4)
 		end
 	end
-	width = math.max(24, math.min(width, math.max(vim.o.columns - 12, 20)))
+	width = math.max(50, math.min(width, math.max(vim.o.columns - 12, 20)))
 
 	local parent_buf = vim.api.nvim_create_buf(false, true)
 	vim.bo[parent_buf].buftype = "nofile"
@@ -501,10 +497,8 @@ function M._open(opts)
 		height = 12,
 		style = "minimal",
 		border = "rounded",
-		title = " " .. (opts.title or "dap") .. " ",
-		title_pos = "center",
+		focusable = false,
 	})
-	pcall(vim.api.nvim_win_set_config, parent, { focusable = false })
 
 	state = {
 		parent = parent,
