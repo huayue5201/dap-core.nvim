@@ -95,7 +95,7 @@ end
 
 --- 把任意 adapter 描述符包进 `docker exec -i <container>`：调试器跑在容器里、
 --- 源码在宿主机（配合 pathMappings）。dev-container 的最小可用形态。
----@param def table adapter 描述符（来自 require("dap-ext.adapters").defs）
+---@param def table adapter 描述符（用户自己注册的描述符，见 examples/adapters）
 ---@param container string 容器名/id
 ---@param opts { exec:string?, extra:string[]?, type:string? }?
 ---@return table 新描述符

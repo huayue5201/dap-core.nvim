@@ -169,13 +169,13 @@ launch.json：`require("dap-ext.launchjson")` 支持注释与尾逗号、compoun
  vim:tw=78:ts=8:noet:ft=help:norl:
 
 ==============================================================================
-13. 默认启动体验与视图                                        *dap-core-defaults*
+13. 视图与扩展（启动配置由用户管理）                         *dap-core-defaults*
 
-dap-ui.setup() 默认（可关）：
-  * 向上找 .vscode/launch.json 并注册配置（load_launch_json / :DapCoreUI discover）
-  * 按 filetype 生成语言默认配置并绑定（dap-ui.defaults.ensure_config）
-    支持 python / go / rust / c / cpp / cs / javascript / typescript
-    （对应 adapter 没注册时不生成）
+  * adapter 描述符不内置于插件：示例在 examples/adapters/，复制到自己的配置
+    后调用 core.register_adapter() / require("dap-ext.adapters").install()
+  * core.setup() 与 dap-ui.setup() 都不会自动注册 adapter 或生成语言配置
+  * 项目 .vscode/launch.json 需显式调用 dap-ui.load_launch_json()
+    （或 :DapCoreUI discover）
 
 新增能力：
   bp.hit_count                  stopped 事件 hitBreakpointIds 累计命中次数（断点行 ×N）

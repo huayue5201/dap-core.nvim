@@ -5,6 +5,7 @@
 vim.opt.rtp:append(vim.fn.getcwd())
 
 local core = require("dap-core")
+require("dap-ext.adapters").install()
 
 local code = {
 	"def add(a, b):",

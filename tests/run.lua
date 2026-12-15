@@ -4,7 +4,15 @@
 -- 这正是 "core 与 UI 分离 + env 注入" 的直接收益。
 
 local here = (arg and arg[0] or ""):match("^(.*)/[^/]+$") or "."
-package.path = here .. "/../lua/?.lua;" .. here .. "/../lua/?/init.lua;" .. package.path
+package.path = here
+	.. "/../lua/?.lua;"
+	.. here
+	.. "/../lua/?/init.lua;"
+	.. here
+	.. "/../examples/adapters/lua/?.lua;"
+	.. here
+	.. "/../examples/adapters/lua/?/init.lua;"
+	.. package.path
 
 local pass, fail = 0, 0
 local failures = {}

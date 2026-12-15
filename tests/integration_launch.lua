@@ -9,6 +9,7 @@
 vim.opt.rtp:append(vim.fn.getcwd())
 
 local core = require("dap-core")
+require("dap-ext.adapters").install()
 
 local script = vim.fn.tempname() .. ".py"
 vim.fn.writefile({

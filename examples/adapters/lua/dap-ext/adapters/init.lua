@@ -1,10 +1,9 @@
 -- dap-ext/adapters/init.lua
--- 内建 adapter 描述符。这里是"数据"，不是机制：core 只提供 register/resolve，
--- 不认识 debugpy/delve/lldb 这些名字。
+-- Example adapter descriptors. Data, not mechanism: core only provides
+-- register/resolve and knows nothing about debugpy/delve/lldb.
 --
--- 用法：
---   require("dap-core").setup()            -- setup 会自动装（如果 dap-ext 在 rtp 上）
---   require("dap-ext.adapters").install()  -- 手动装
+-- Usage (copy this directory into your own config, or add this example to rtp):
+--   require("dap-ext.adapters").install()
 local Adapters = require("dap-core.adapters")
 
 local M = {}

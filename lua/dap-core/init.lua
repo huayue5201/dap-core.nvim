@@ -77,14 +77,6 @@ function M.setup(opts)
 			bs.detach()
 		end
 	end
-	-- 内建 adapter 描述符在补充模块里（core 不认识具体 adapter 名字）。
-	-- 没装 dap-ext 也能用 core，只是没有开箱可用的 adapter。
-	if opts.builtin_adapters ~= false then
-		local ok, ext = pcall(require, "dap-ext.adapters")
-		if ok and type(ext.install) == "function" then
-			ext.install()
-		end
-	end
 	env_mod.configure(opts.env)
 	log.configure(opts.log)
 	local bus = Bus.new()

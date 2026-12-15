@@ -10,8 +10,8 @@
 -- 显式不做：安装器、版本检测、"从 vscode 目录里找 adapter"。
 -- 那些属于发行版策略；core 只认一条"能从 stdio/tcp 说 DAP"的命令。
 --
--- 也显式不放内建 adapter 描述符：debugpy/delve/lldb 这些名字属于「补充模块」
--- （lua/dap-ext/adapters），core 里出现的字符串只能是 kind 之类的枚举。
+-- core 不内置任何 adapter 描述符，也不自动注册：具体调试器由用户在自己的配置里
+-- 通过 core.register_adapter 管理（examples/adapters 提供了可复制的示例）。
 
 local Err = require("dap-core.error")
 local util = require("dap-core.util")
@@ -229,8 +229,7 @@ function M.resolve(type_name, config, ctx)
 end
 
 --- 仅供测试/热重载：清掉全部注册。
---- 内建描述符不在 core 里（core 不认识具体 adapter），装它们用
---- `require("dap-ext.adapters").install()`；`core.setup()` 会自动装。
+--- adapter 描述符由用户自己注册，core 不内置也不自动安装。
 function M.reset()
 	defs = {}
 	return M

@@ -11,6 +11,7 @@ if vim.fn.executable("go") ~= 1 or vim.fn.executable("dlv") ~= 1 then
 end
 
 local core = require("dap-core")
+require("dap-ext.adapters").install()
 
 -- 注意：macOS 上 /var → /private/var，Go 编译时把真实路径写进二进制，
 -- client 侧若用软链路径下断点，dlv 会回 "could not find file"。所以先 realpath。

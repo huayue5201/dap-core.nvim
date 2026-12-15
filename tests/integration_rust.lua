@@ -27,6 +27,7 @@ if vim.fn.executable("rustc") ~= 1 or not lldb_dap then
 end
 
 local core = require("dap-core")
+require("dap-ext.adapters").install()
 
 -- macOS 上 /tmp 与 /var 都是软链：rustc 把真实路径写进 debug info，
 -- client 若用软链路径下断点，lldb 会回 verified=false（没有 message，很难查）。

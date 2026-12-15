@@ -106,7 +106,7 @@ batch = true,   -- 响应不是逐条对应：请求成功即视为这组全部�
 | `session(id?)` / `sessions()` | 活跃会话 / 所有登记会话（含已 detached 的"上次会话"） |
 | `launch(target, overrides)` | 按名字 / 下标 / 表启动，做变量替换与 adapter 解析 |
 | `configurations()` | 配置列表（给 UI 做 picker；core 自己从不弹窗） |
-| `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来）；内建描述符在 `dap-ext/adapters/`，`setup()` 会自动装 |
+| `register_adapter(def)` / `adapters()` | adapter 注册表（transport 从哪来）；core 不内置、不自动注册任何 adapter，示例见 `examples/adapters/`，由用户自己 `register_adapter` |
 | `register_transport(name, open)` / `transports()` | 传输方式的唯一扩展点：`stdio` / `tcp` / `spawn_tcp` 是内建条目，`websocket` 之类从这里进来 |
 | `log(opts)` | 线日志：`tail()` / `clear()`；`setup{ log = { path=..., level="debug" } }` |
 | `register_breakpoint_kind(desc)` | 扩展点：新增一种断点类型只需注册描述符（可运行的例子见 `examples/assert-kind/`） |
@@ -266,17 +266,14 @@ ui.setup({ panel = { auto_open = true } })
 ui.keymaps()  -- <F5> <F9> <F10> <F11> <F10>/<S-F11> <S-F5> <leader>du / dR / dg / dL / dl / dr / ]B / [B
 ```
 
-零配置情形（推荐）：`dap-ui.setup()` 默认会
+adapter 描述符和 launch 配置由用户自己管理（与 nvim-dap 的 `dap.adapters.*` / `dap.configurations.*` 一致）：
+`core.setup()` 不会自动注册任何 adapter，`dap-ui.setup()` 也不会自动生成语言配置或读取 launch.json。
+`examples/adapters/lua/dap-ext/adapters/` 提供了可直接复制到你自己配置里的示例描述符。
 
-1. 向上找项目的 `.vscode/launch.json`（支持注释与尾逗号）并注册其中配置；
-2. 打开文件时按 filetype 生成一条语言默认配置（`python`→debugpy、`go`→delve、
-   `rust`/`c`/`cpp`→lldb、`cs`→netcoredbg、`javascript`/`typescript`→js；对应 adapter
-   没注册就不生成，不造假配置），并做 `config.set_filetype` 绑定。
-
-之后：`<F9>` 下断点 → `<F5>`：有 filetype 默认配置直接启动，否则选配置（或 `:DapCoreUI launch <名字>`）。
+之后：`<F9>` 下断点 → `<F5>`：有 filetype 绑定配置直接启动，否则选配置（或 `:DapCoreUI launch <名字>`）。
 再启动一次直接 `<F5>`：**记住本项目上次用哪个配置**（`dap-ext.projects`，存在
 `stdpath("state")/dap-core/projects.json`），`<leader>dL` 显式重跑上次那个。
-不想要这两条自动行为：`ui.setup({ defaults = false })`。
+项目 `.vscode/launch.json` 需显式调用 `require("dap-ui").load_launch_json()`（`:DapCoreUI discover`）。
 
 `<leader>dg` 是"运行到光标行"：走 DAP 的 `goto`（先 `gotoTargets` 再 `goto`）加一个一次性断点兜底。
 
@@ -347,7 +344,7 @@ end)
 | `dap-ui`：查询入口（异常详情 / 跳转目标 / 补全 / 反汇编 / 读内存 / 数据断点） | 可用 |
 | `dap-ai`：提示模板（`ai.prompt("explain_stop")`）、上下文分页（`frame_offset` / `var_offset`） | 可用 |
 | `dap-mcp`：把工具表暴露成 MCP server 的示例（纯函数 `handle`） | 可用（`examples/mcp`） |
-| 内置 adapter 描述符：debugpy / delve / lldb-dap / codelldb / netcoredbg / jdtls | 可用（在 `lua/dap-ext/adapters/`，core 里不含这些名字；只描述启动命令，不装东西） |
+| 示例 adapter 描述符：debugpy / delve / lldb-dap / codelldb / netcoredbg / jdtls / js | 见 `examples/adapters/`（不随插件自动注册；复制到自己的配置后 `register_adapter`） |
 | 真实按键流程（F9 → F5 → 面板/行内值 → F10 → F5） | 有端到端测试 `tests/integration_user_flow.lua` |
 | 实测能调试的语言 | **Python（debugpy 1.8）**、**Go（delve 1.27）**、**Rust（lldb-dap，Xcode CLT 自带那份）** 有端到端集成测试；C/C++ 同一个 lldb-dap 描述符可直接用（未单独测），JS/C#/Java 未验证 |
 | 传输方式 | `stdio`（debugpy/lldb-dap/codelldb…）、`tcp`（attach 到已有端口）、`spawn_tcp`（adapter 自己是 server：起进程 → 等它报"在听了" → 连上去，delve 用它） |
@@ -360,7 +357,7 @@ end)
 | adapter 字段契约（`configurationAttributes`）校验 + 表单字段 | 可用 |
 | `startDebugging` 子会话（`session.child_started` / `parent_id`） | 可用 |
 | `gotoTargets` 的实际跳转动作 | 可用（`<leader>dg` + `session.goto` 意图） |
-| 默认启动体验（launch.json 自动发现 + filetype 语言默认配置 + `dap-ui.defaults`） | 可用 |
+| 显式 `load_launch_json()` + 用户管理的 launch 配置 / filetype 绑定 | 可用（不再自动生成语言配置） |
 | 命中次数（`hitBreakpointIds` → `bp.hit_count`，断点行显示 `×N`） | 可用 |
 | 断点行号漂移对账（buffer 插/删行 → `dap-ui.drift` 平移后 patch 回 store） | 可用 |
 | step-in-target 选择器（`ui.step_into_target()` / `<leader>di` / `:DapCoreUI step-target`） | 可用 |
@@ -537,15 +534,14 @@ core.launch("bad")  -- → invalid_config，detail.problems = { { key="program",
 `core.config_fields(type, request, config)` 是给 UI 用的稳定入口（不必 require 内部模块）。
 `Schema.from_fields(fields, values)` 反向还原（数组按逗号分隔）。
 
-### 默认启动体验、反汇编/内存视图与语言配方
+### 启动配置、反汇编/内存视图与语言配方
 
 ```lua
 ui.setup({
-	defaults = { discover = true, filetypes = true }, -- 默认值；false 关掉整套
 	views = { disasm = true, memory = true },         -- 默认值；false 关掉
 })
 
-ui.load_launch_json()                         -- 手动重新发现 launch.json（:DapCoreUI discover）
+ui.load_launch_json()                         -- 显式读取项目 launch.json（:DapCoreUI discover；默认不自动读）
 ui.step_into_target()                         -- stepInTargets 选择器
 ui.views.disasm.refresh()                     -- 反汇编当前帧（面板「反汇编」section，r 刷新）
 ui.views.memory.refresh({ address = "0x1000" }) -- 读内存（面板「内存」section，a 改地址 / w 写 hex）
@@ -554,7 +550,7 @@ local recipes = require("dap-ext.recipes")
 core.apply({ type = "config.add", config = recipes.python({ module = "myapp" }) })
 core.apply({ type = "config.add", config = recipes.go({ mode = "exec", program = "./bin/app" }) })
 -- docker：把任意 adapter 描述符包进 `docker exec -i <container>`
-core.register_adapter(recipes.docker(require("dap-ext.adapters").defs.debugpy, "dev"))
+core.register_adapter(recipes.docker(my_debugpy_def, "dev"))
 ```
 
 ### 启动表单与 `${input:}`
@@ -676,11 +672,11 @@ split-debuginfo = "packed"   # 生成 target/debug/<name>.dSYM，lldb-dap 才能
 ```
 
 另外 lldb-dap 按 C/C++ 处理表达式，除非配置里给 `sourceLanguages = { "rust" }`
-（`dap-ext.recipes.rust()` 和 `dap-ui.defaults` 已默认加上）。
+（`dap-ext.recipes.rust()` 和示例 rust 配置已默认加上）。
 
 **Go（delve）**：`dlv dap --listen=127.0.0.1:{port}` 等就绪文本
 `DAP server listening` 之后才在 listen；提前 connect 会被吃掉首个请求。delve 描述符已按此处理，
-非终端下还需 `allowNonTerminalInteractive = true`。内置描述符会自动用 `dlv exec --style=...` 模式，
+非终端下还需 `allowNonTerminalInteractive = true`。示例描述符会按此设置，
 纯 stdio 启动 `dlv dap` 不可用。
 
 **lldb-dap 能力边界**：不支持 `gotoTargets` / `stepInTargets` / `completions`，且收到不支持的请求
