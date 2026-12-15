@@ -244,6 +244,144 @@ function M.close()
 	close_float(false)
 end
 
+local function build_float_lines(st)
+	local lines, rows = {}, {}
+	local function add(text, row)
+		lines[#lines + 1] = text
+		rows[#rows + 1] = row or { kind = "text" }
+	end
+	if st.plain then
+		for _, l in ipairs(st.plain) do
+			add(tostring(l))
+		end
+		return lines, rows
+	end
+	add(st.expr)
+	local root = st.root
+	if not root then
+		return lines, rows
+	end
+	local can = type(root.ref) == "number" and root.ref > 0
+	local is_open = can and st.expanded["root"] == true
+	local prefix = can and (is_open and "▾ " or "▸ ") or ""
+	local value = tostring(root.value or ""):gsub("\r?\n", " ↵ ")
+	if #value > 400 then
+		value = value:sub(1, 400) .. "…"
+	end
+	add(prefix .. value, {
+		kind = "value",
+		node_id = "root",
+		ref = can and root.ref or nil,
+		expandable = can,
+	})
+	if root.type and root.type ~= "" and not value:find(root.type, 1, true) then
+		add("type: " .. root.type)
+	end
+	local function walk(ref, depth, parent)
+		local vars = st.vars[ref]
+		if type(vars) == "table" and vars.error then
+			add(string.rep("  ", depth) .. "✕ " .. tostring(vars.error))
+			return
+		end
+		if not vars then
+			add(string.rep("  ", depth) .. "…")
+			return
+		end
+		for i, v in ipairs(vars) do
+			local nid = parent .. ":" .. i .. ":" .. tostring(v.name)
+			local child_ref = v.variablesReference or v.variables_reference
+			local can2 = type(child_ref) == "number" and child_ref > 0
+			local open2 = can2 and st.expanded[nid] == true
+			local p2 = can2 and (open2 and "▾ " or "▸ ") or ""
+			local val = tostring(v.value or ""):gsub("\r?\n", " ↵ ")
+			if #val > 400 then
+				val = val:sub(1, 400) .. "…"
+			end
+			add(
+				string.rep("  ", depth) .. p2 .. tostring(v.name) .. (#val > 0 and " = " .. val or ""),
+				{ kind = "var", node_id = nid, ref = can2 and child_ref or nil, expandable = can2 }
+			)
+			if can2 and open2 then
+				walk(child_ref, depth + 1, nid)
+			end
+		end
+	end
+	if can and is_open then
+		walk(root.ref, 1, "root")
+	end
+	return lines, rows
+end
+
+local function render_float(st)
+	if not st or state ~= st then
+		return
+	end
+	if not (win_valid(st.win) and st.buf and vim.api.nvim_buf_is_valid(st.buf)) then
+		return
+	end
+	local lines, rows = build_float_lines(st)
+	vim.api.nvim_buf_set_lines(st.buf, 0, -1, false, lines)
+	st.rows = rows
+	pcall(vim.bo[st.buf].modifiable, false)
+	local width = 0
+	for _, l in ipairs(lines) do
+		width = math.max(width, vim.fn.strdisplaywidth(l))
+	end
+	pcall(vim.api.nvim_win_set_config, st.win, {
+		height = math.min(#lines, 30),
+		width = math.max(20, math.min(width + 2, 100)),
+	})
+end
+
+local function toggle_at_cursor()
+	local st = state
+	if not st then
+		return
+	end
+	local lnum = vim.api.nvim_win_get_cursor(0)[1]
+	local row = st.rows and st.rows[lnum]
+	if not row or not row.expandable or not row.ref then
+		return
+	end
+	local id = row.node_id
+	if st.expanded[id] then
+		st.expanded[id] = nil
+		render_float(st)
+		return
+	end
+	st.expanded[id] = true
+	if not st.vars[row.ref] then
+		st.core.query("variables", { reference = row.ref }, function(err, vars)
+			util.schedule(function()
+				if state ~= st then
+					return
+				end
+				if err then
+					st.vars[row.ref] = { error = tostring(err.message or err) }
+				else
+					st.vars[row.ref] = vars or {}
+				end
+				render_float(st)
+			end)
+		end)
+	else
+		render_float(st)
+	end
+end
+
+local function focus_float(st)
+	if not (st and win_valid(st.win)) then
+		return
+	end
+	pcall(vim.api.nvim_set_current_win, st.win)
+	for i, row in ipairs(st.rows or {}) do
+		if row.expandable then
+			pcall(vim.api.nvim_win_set_cursor, st.win, { i, 0 })
+			break
+		end
+	end
+end
+
 local function attach_float_keys(buf, source_win)
 	local function close_back()
 		close_float(true)
@@ -256,11 +394,18 @@ local function attach_float_keys(buf, source_win)
 		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" }
 	)
 	vim.keymap.set("n", "K", close_back, { buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" })
-	local function leave()
-		if source_win and win_valid(source_win) then
-			pcall(vim.api.nvim_set_current_win, source_win)
-		end
-	end
+	vim.keymap.set(
+		"n",
+		"<CR>",
+		toggle_at_cursor,
+		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: 展开/收起" }
+	)
+	vim.keymap.set(
+		"n",
+		"<2-LeftMouse>",
+		toggle_at_cursor,
+		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: 展开/收起" }
+	)
 	-- 离开浮窗（例如按 <C-w>w、鼠标点击源码）时清掉状态，避免下次 K 误判
 	vim.api.nvim_create_autocmd("WinLeave", {
 		buffer = buf,
@@ -270,11 +415,10 @@ local function attach_float_keys(buf, source_win)
 			end
 		end,
 	})
-	return leave
 end
 
 --- 求值光标下的表达式，结果放进浮窗。
---- 第一次 K：求值并显示；同一位置再按 K：把焦点移进浮窗；浮窗里 q/Esc/K 关闭回到源码窗。
+--- 第一次 K：求值并显示；同一位置再按 K：把焦点移进浮窗（<CR> 展开变量、q/Esc/K 关闭）。
 ---@param opts { core:table, expression:string?, enabled:boolean? }
 ---@return boolean
 function M.hover(opts)
@@ -320,7 +464,7 @@ function M.hover(opts)
 		return false
 	end
 
-	-- 已有浮窗：同位置再按 K 把焦点移进浮窗；位置/表达式变了则关掉旧的重新求值
+	-- 已有浮窗：同位置再按 K 把焦点移进浮窗（光标落在可展开的那一行）；位置/表达式变了则关掉旧的重新求值
 	if state and win_valid(state.win) then
 		if
 			state.expr == expr
@@ -329,7 +473,7 @@ function M.hover(opts)
 			and state.source_pos[1] == cur_pos[1]
 			and state.source_pos[2] == cur_pos[2]
 		then
-			pcall(vim.api.nvim_set_current_win, state.win)
+			focus_float(state)
 			return true
 		end
 		close_float(false)
@@ -337,39 +481,68 @@ function M.hover(opts)
 
 	local request_pos = { cur_pos[1], cur_pos[2] }
 	local cur_path = vim.api.nvim_buf_get_name(0)
-	resolve_frame_id(core, cur_path, cur_pos[1], function(fid)
-		local function show(lines)
-			vim.schedule(function()
-				close_float(false)
-				local width = 0
-				for _, l in ipairs(lines) do
-					width = math.max(width, vim.fn.strdisplaywidth(l))
-				end
-				local buf, win = vim.lsp.util.open_floating_preview(lines, "plaintext", {
-					border = "rounded",
-					max_width = math.max(20, math.min(width + 2, 100)),
-				})
-				if not win and buf then
-					for _, w in ipairs(vim.api.nvim_list_wins()) do
-						if vim.api.nvim_win_get_buf(w) == buf then
-							win = w
-							break
-						end
+
+	local function open_float(st_new)
+		vim.schedule(function()
+			close_float(false)
+			local lines = build_float_lines(st_new)
+			local width = 0
+			for _, l in ipairs(lines) do
+				width = math.max(width, vim.fn.strdisplaywidth(l))
+			end
+			local buf, win = vim.lsp.util.open_floating_preview(lines, "plaintext", {
+				border = "rounded",
+				max_width = 100,
+			})
+			if not win and buf then
+				for _, w in ipairs(vim.api.nvim_list_wins()) do
+					if vim.api.nvim_win_get_buf(w) == buf then
+						win = w
+						break
 					end
 				end
-				if buf then
-					state = {
-						win = win,
-						buf = buf,
-						source_win = source_win,
-						source_pos = request_pos,
-						expr = expr,
-						core = core,
-					}
-					attach_float_keys(buf, source_win)
-				end
-			end)
-		end
+			end
+			if buf then
+				st_new.win, st_new.buf = win, buf
+				state = st_new
+				render_float(st_new)
+				attach_float_keys(buf, source_win)
+			end
+		end)
+	end
+
+	local function show_lines(lines)
+		open_float({
+			source_win = source_win,
+			source_pos = request_pos,
+			expr = expr,
+			core = core,
+			plain = lines,
+			expanded = {},
+			vars = {},
+			rows = {},
+		})
+	end
+
+	local function show_result(display_expr, body)
+		local ref = body and (body.variablesReference or body.variables_reference)
+		open_float({
+			source_win = source_win,
+			source_pos = request_pos,
+			expr = display_expr,
+			core = core,
+			root = {
+				value = body and (body.result ~= nil and body.result or body.value) or "",
+				type = body and body.type,
+				ref = ref,
+			},
+			expanded = {},
+			vars = {},
+			rows = {},
+		})
+	end
+
+	resolve_frame_id(core, cur_path, cur_pos[1], function(fid)
 		core.query("evaluate", { expression = expr, frame_id = fid, context = "hover" }, function(err, body)
 			if err and fid then
 				local msg = tostring(err.message or err)
@@ -381,7 +554,7 @@ function M.hover(opts)
 				then
 					find_evaluate_name(core, fid, expr, function(eval_name)
 						if not eval_name or eval_name == expr then
-							show(M.lines(expr, err, body))
+							show_lines(M.lines(expr, err, body))
 							return
 						end
 						core.query(
@@ -389,9 +562,9 @@ function M.hover(opts)
 							{ expression = eval_name, frame_id = fid, context = "hover" },
 							function(err2, body2)
 								if err2 then
-									show(M.lines(expr, err, body))
+									show_lines(M.lines(expr, err, body))
 								else
-									show(M.lines(eval_name, nil, body2))
+									show_result(eval_name, body2)
 								end
 							end
 						)
@@ -399,7 +572,11 @@ function M.hover(opts)
 					return
 				end
 			end
-			show(M.lines(expr, err, body))
+			if err then
+				show_lines(M.lines(expr, err, body))
+			else
+				show_result(expr, body)
+			end
 		end)
 	end)
 	return true
