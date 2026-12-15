@@ -262,7 +262,18 @@ function Sync:_send(group, scope_key, entries, session, cb)
 				if el.id then
 					e.bp.adapter_id = el.id
 				end
-				local status = el.verified and "verified" or "rejected"
+				-- verified=false 有两种含义：adapter 还没绑定（"Unbound breakpoint" /
+				-- "provisional"）或者明确拒绝。前者是 pending，别显示成 ✕ 误导用户。
+				local status
+				if el.verified then
+					status = "verified"
+				elseif type(el.message) == "string" and el.message:lower():find("provisional", 1, true) then
+					status = "pending"
+				elseif type(el.message) == "string" and el.message:lower():find("unbound", 1, true) then
+					status = "pending"
+				else
+					status = "rejected"
+				end
 				self.store:set_status(e.bp.id, status, el.message, {
 					session_id = session and session.id or nil,
 					adapter_id = el.id,

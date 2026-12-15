@@ -112,12 +112,23 @@ function Store:hit(adapter_ids, opts)
 	if type(adapter_ids) ~= "table" then
 		return {}
 	end
+	local function matches(bp, id)
+		if bp.adapter_id == id then
+			return true
+		end
+		for _, st in pairs(bp.sessions or {}) do
+			if st.adapter_id == id then
+				return true
+			end
+		end
+		return false
+	end
 	local hit = {}
 	for _, id in ipairs(adapter_ids) do
 		local found
 		for _, list in pairs(self._by_kind) do
 			for _, bp in ipairs(list) do
-				if bp.adapter_id == id then
+				if matches(bp, id) then
 					found = bp
 					break
 				end
@@ -128,6 +139,15 @@ function Store:hit(adapter_ids, opts)
 		end
 		if found then
 			found.hit_count = (found.hit_count or 0) + 1
+			-- 被命中的断点一定是已绑定：adapter 可能只说 provisional/unbound 而不再发事件
+			if opts.session_id then
+				self:set_status(found.id, "verified", nil, {
+					session_id = opts.session_id,
+					adapter_id = id,
+				})
+			elseif found.status ~= "verified" then
+				self:set_status(found.id, "verified", nil)
+			end
 			table.insert(hit, found)
 			self:_bump(found.kind, "breakpoint.hit", found)
 		end
@@ -375,7 +395,16 @@ function Store:reconcile(el, opts)
 		found.verified = false
 	else
 		found.verified = el.verified == true
-		found.status = found.verified and "verified" or "rejected"
+		if found.verified then
+			found.status = "verified"
+		elseif
+			type(el.message) == "string"
+			and (el.message:lower():find("provisional", 1, true) or el.message:lower():find("unbound", 1, true))
+		then
+			found.status = "pending"
+		else
+			found.status = "rejected"
+		end
 		if el.line and found.payload.line ~= el.line then
 			-- adapter 会修正行号（例如停在函数体第一行）；payload 是唯一真值
 			found.payload.line = el.line

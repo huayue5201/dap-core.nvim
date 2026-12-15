@@ -33,8 +33,37 @@ local function find_debug_server()
 	return nil
 end
 
+-- js-debug 靠 launch 参数里的 type 判断跑 node 还是浏览器（pwa-node / pwa-chrome ...），
+-- 所以把 type 保留在 arguments 里（core 默认会剥掉客户端字段）。
+local KNOWN_TYPES = {
+	["pwa-node"] = true,
+	node = true,
+	["node-terminal"] = true,
+	["pwa-chrome"] = true,
+	chrome = true,
+	msedge = true,
+	["pwa-msedge"] = true,
+	["pwa-extensionHost"] = true,
+}
+
+local function js_debug_type(config)
+	if KNOWN_TYPES[config.type] then
+		return config.type
+	end
+	if config.url or config.webRoot then
+		return "pwa-chrome"
+	end
+	return "pwa-node"
+end
+
 return {
 	type = "js",
+	-- __pendingTargetId 是 js-debug 发 startDebugging 时给子会话的握手字段
+	keep = { "type", "__pendingTargetId" },
+	prepare = function(config)
+		config.type = js_debug_type(config)
+		return config
+	end,
 	transport = function()
 		local server = find_debug_server()
 		if not server then
@@ -47,5 +76,5 @@ return {
 		}
 	end,
 	default_request = "launch",
-	aliases = { "js-debug", "javascript", "typescript", "pwa-chrome", "chrome", "msedge" },
+	aliases = { "js-debug", "javascript", "typescript", "node", "pwa-node", "pwa-chrome", "chrome", "msedge" },
 }

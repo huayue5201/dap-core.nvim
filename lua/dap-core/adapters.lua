@@ -85,16 +85,22 @@ function M.list()
 end
 
 --- 裁剪出真正的 DAP arguments：去掉 client 自己的键与 `__` 开头的内部键。
-function M.strip(config)
+function M.strip(config, keep)
 	local out = {}
 	for k, v in pairs(config or {}) do
 		out[k] = v
 	end
+	local keep_set = {}
+	for _, k in ipairs(keep or {}) do
+		keep_set[k] = true
+	end
 	for _, k in ipairs(CLIENT_KEYS) do
-		out[k] = nil
+		if not keep_set[k] then
+			out[k] = nil
+		end
 	end
 	for k in pairs(out) do
-		if type(k) == "string" and k:sub(1, 2) == "__" then
+		if type(k) == "string" and k:sub(1, 2) == "__" and not keep_set[k] then
 			out[k] = nil
 		end
 	end
@@ -176,7 +182,7 @@ function M.resolve(type_name, config, ctx)
 	-- 先用 adapter 发布的 schema 垫默认值 + 校验：字段错了在这一步就报，
 	-- 不用等 adapter 回一个语焉不详的 error。
 	local attrs = Schema.get(def.type, config.request)
-	local stripped = M.strip(config)
+	local stripped = M.strip(config, def.keep)
 	if attrs then
 		local with_defaults = Schema.defaults(attrs)
 		for k, v in pairs(stripped) do

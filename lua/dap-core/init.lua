@@ -112,20 +112,40 @@ function M.setup(opts)
 			if type(cfg) ~= "table" or type(cfg.type) ~= "string" then
 				return nil
 			end
-			local spec, err = Adapters.resolve(cfg.type, cfg, ctx.config_context())
-			if not spec then
-				bus:emit("session.error", { stage = "start_debugging", err = err })
-				return false
+			local function process()
+				local spec, err = Adapters.resolve(cfg.type, cfg, ctx.config_context())
+				if not spec then
+					bus:emit("session.error", { stage = "start_debugging", err = err })
+					respond(false)
+					return
+				end
+				-- 一个 adapter 进程托管多个 DAP 会话时（js-debug 的 startDebugging），
+				-- 子会话要连回父会话的同一个 TCP server，而不是再起一个新进程。
+				if
+					spec.type == s.adapter.type
+					and s.transport
+					and s.transport.port
+					and spec.transport.kind == "spawn_tcp"
+				then
+					spec.transport = { kind = "tcp", host = "127.0.0.1", port = s.transport.port }
+				end
+				local child = new_session()
+				child.parent_id = s.id
+				local ok, serr = child:start(spec)
+				if not ok then
+					bus:emit("session.error", { stage = "start_debugging", err = serr })
+					respond(false)
+					return
+				end
+				bus:emit("session.child_started", { session_id = child.id, parent_id = s.id })
+				respond(true, {})
 			end
-			local child = new_session()
-			child.parent_id = s.id
-			local ok, serr = child:start(spec)
-			if not ok then
-				bus:emit("session.error", { stage = "start_debugging", err = serr })
-				return false
+			-- 这个回调在 socket 的 fast event context 里：读配置变量（getcwd 等）必须回到主循环
+			if _G.vim and vim.schedule then
+				vim.schedule(process)
+			else
+				process()
 			end
-			bus:emit("session.child_started", { session_id = child.id, parent_id = s.id })
-			respond(true, {})
 			return true
 		end)
 		-- 会话结束：从登记表与 sync 的投递列表里摘掉，活跃会话退到还活着的那个
