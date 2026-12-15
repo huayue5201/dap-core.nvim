@@ -193,6 +193,7 @@ function Model:select_frame(frame)
 		return
 	end
 	self.selected_frame = frame.id
+	pcall(require("dap-ui.frame").set, frame.id)
 	self.scopes = nil
 	self:load_scopes(frame)
 	-- 监视表达式要在"当前选中的帧"里求值（否则外层帧的局部变量会报 undeclared）

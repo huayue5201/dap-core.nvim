@@ -96,7 +96,20 @@ function M.lines(expression, err, body)
 	return out
 end
 
-local function frame_id(core, cb)
+--- 选帧：优先栈里与当前文件+行对应帧，其次 UI 选中的帧，最后栈顶帧。
+local function resolve_frame_id(core, path, line, cb)
+	local function norm(p)
+		if type(p) ~= "string" or p == "" then
+			return p
+		end
+		if vim and vim.uv and vim.uv.fs_realpath then
+			local r = vim.uv.fs_realpath(p)
+			if r then
+				return r
+			end
+		end
+		return p
+	end
 	local ok, snap = pcall(core.snapshot)
 	if not ok or not snap then
 		cb(nil)
@@ -107,12 +120,88 @@ local function frame_id(core, cb)
 		cb(nil)
 		return
 	end
-	core.query("stack_trace", { thread_id = stopped.thread_id, levels = 1 }, function(err, frames)
-		if err or type(frames) ~= "table" or not frames[1] then
+	core.query("stack_trace", { thread_id = stopped.thread_id, levels = 50 }, function(err, frames)
+		if err or type(frames) ~= "table" then
 			cb(nil)
 			return
 		end
-		cb(frames[1].id)
+		local best
+		local want_path = norm(path)
+		if want_path and line then
+			for _, f in ipairs(frames) do
+				local fp = f.source and norm(f.source.path)
+				if fp == want_path and f.line == line then
+					best = f
+					break
+				end
+			end
+		end
+		local selected = require("dap-ui.frame").get()
+		if not best and selected then
+			for _, f in ipairs(frames) do
+				if f.id == selected then
+					best = f
+					break
+				end
+			end
+		end
+		best = best or frames[1]
+		cb(best and best.id)
+	end)
+end
+
+--- 光标下的词是某个结构体字段/局部变量时，从当前帧的作用域里找它的 evaluateName
+--- （比如光标在 `company_name` 上，实际表达式应是 `cli.company_name`）。
+local function find_evaluate_name(core, frame_id, word, cb)
+	local queue = {}
+	local seen = {}
+	local visited = 0
+	local function next_ref()
+		return table.remove(queue, 1)
+	end
+	local function walk()
+		local ref = next_ref()
+		if not ref or visited > 600 then
+			cb(nil)
+			return
+		end
+		core.query("variables", { reference = ref }, function(err, vars)
+			if err or type(vars) ~= "table" then
+				walk()
+				return
+			end
+			for _, v in ipairs(vars) do
+				visited = visited + 1
+				local name = tostring(v.name or "")
+				local eval_name = v.evaluateName or v.evaluate_name
+				if
+					eval_name and (name == word or eval_name == word or eval_name:match("%." .. vim.pesc(word) .. "$"))
+				then
+					cb(eval_name)
+					return
+				end
+				local child = v.variablesReference or v.variables_reference
+				if type(child) == "number" and child > 0 and not seen[child] then
+					seen[child] = true
+					queue[#queue + 1] = child
+				end
+			end
+			walk()
+		end)
+	end
+	core.query("scopes", { frame_id = frame_id }, function(err, scopes)
+		if err or type(scopes) ~= "table" then
+			cb(nil)
+			return
+		end
+		for _, sc in ipairs(scopes) do
+			local r = sc.variablesReference or sc.variables_reference
+			if type(r) == "number" and r > 0 and not seen[r] then
+				seen[r] = true
+				queue[#queue + 1] = r
+			end
+		end
+		walk()
 	end)
 end
 
@@ -243,9 +332,9 @@ function M.hover(opts)
 	end
 
 	local request_pos = { cur_pos[1], cur_pos[2] }
-	frame_id(core, function(fid)
-		core.query("evaluate", { expression = expr, frame_id = fid, context = "hover" }, function(err, body)
-			local lines = M.lines(expr, err, body)
+	local cur_path = vim.api.nvim_buf_get_name(0)
+	resolve_frame_id(core, cur_path, cur_pos[1], function(fid)
+		local function show(lines)
 			vim.schedule(function()
 				close_float(false)
 				local width = 0
@@ -276,6 +365,37 @@ function M.hover(opts)
 					attach_float_keys(buf, source_win)
 				end
 			end)
+		end
+		core.query("evaluate", { expression = expr, frame_id = fid, context = "hover" }, function(err, body)
+			if err and fid then
+				local msg = tostring(err.message or err)
+				if
+					msg:find("undeclared identifier", 1, true)
+					or msg:find("not found", 1, true)
+					or msg:find("no member", 1, true)
+					or msg:find("unknown identifier", 1, true)
+				then
+					find_evaluate_name(core, fid, expr, function(eval_name)
+						if not eval_name or eval_name == expr then
+							show(M.lines(expr, err, body))
+							return
+						end
+						core.query(
+							"evaluate",
+							{ expression = eval_name, frame_id = fid, context = "hover" },
+							function(err2, body2)
+								if err2 then
+									show(M.lines(expr, err, body))
+								else
+									show(M.lines(eval_name, nil, body2))
+								end
+							end
+						)
+					end)
+					return
+				end
+			end
+			show(M.lines(expr, err, body))
 		end)
 	end)
 	return true
