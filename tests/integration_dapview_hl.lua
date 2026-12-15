@@ -25,7 +25,11 @@ local function hl(name)
 end
 check(hl("DapViewFileName").link == "Directory", "FileName 回退到 Directory", vim.inspect(hl("DapViewFileName")))
 check(hl("DapViewLineNumber").link == "Number", "LineNumber 回退到 Number", vim.inspect(hl("DapViewLineNumber")))
-check(hl("DapViewWatchExpr").link == "Type", "Identifier 与 Normal 同色时 WatchExpr 回退到 Type", vim.inspect(hl("DapViewWatchExpr")))
+check(
+	hl("DapViewWatchExpr").link == "Type",
+	"Identifier 与 Normal 同色时 WatchExpr 回退到 Type",
+	vim.inspect(hl("DapViewWatchExpr"))
+)
 
 -- 显式配置优先
 dv.setup({ highlights = { FileName = { fg = "#ff00ff" }, TabSelected = "#0000ff" } })
@@ -36,8 +40,16 @@ check(hl("DapViewTabSelected").fg == 0x0000ff, "显式 TabSelected 生效", vim.
 vim.api.nvim_set_hl(0, "DapViewFileName", {})
 vim.api.nvim_set_hl(0, "DapViewThread", {})
 vim.cmd("doautocmd ColorScheme")
-check(hl("DapViewFileName").fg == 0xff00ff, "ColorScheme 后显式 FileName 仍生效", vim.inspect(hl("DapViewFileName")))
-check(hl("DapViewThread").link ~= nil and hl("DapViewThread").link ~= "", "ColorScheme 后默认组被重新定义", vim.inspect(hl("DapViewThread")))
+check(
+	hl("DapViewFileName").fg == 0xff00ff,
+	"ColorScheme 后显式 FileName 仍生效",
+	vim.inspect(hl("DapViewFileName"))
+)
+check(
+	hl("DapViewThread").link ~= nil and hl("DapViewThread").link ~= "",
+	"ColorScheme 后默认组被重新定义",
+	vim.inspect(hl("DapViewThread"))
+)
 
 if #failures > 0 then
 	print(#failures .. " failure(s)")

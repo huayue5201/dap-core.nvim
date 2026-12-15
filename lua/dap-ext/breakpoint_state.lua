@@ -65,7 +65,20 @@ local function save_now(opts)
 	if not ok then
 		return false
 	end
-	pcall(core.save_breakpoints, M.file_for(state.root, state.dir))
+	local path = M.file_for(state.root, state.dir)
+	if vim and vim.fn and vim.fn.mkdir then
+		pcall(vim.fn.mkdir, vim.fn.fnamemodify(path, ":h"), "p")
+	end
+	local ok_call, saved, err = pcall(core.save_breakpoints, path)
+	if not ok_call or not saved then
+		if vim and vim.notify and not opts.quiet then
+			local reason = ok_call and err or saved
+			vim.schedule(function()
+				vim.notify("dap: failed to save breakpoints: " .. tostring(reason), vim.log.levels.WARN)
+			end)
+		end
+		return false
+	end
 	return true
 end
 

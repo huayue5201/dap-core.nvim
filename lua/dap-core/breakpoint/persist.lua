@@ -56,12 +56,23 @@ function M.load(store, registry, data)
 	return count, errors
 end
 
+local function ensure_parent(path)
+	if not (vim and vim.fn and vim.fn.mkdir) then
+		return
+	end
+	local dir = path:match("^(.*)/[^/]+$")
+	if dir and dir ~= "" then
+		pcall(vim.fn.mkdir, dir, "p")
+	end
+end
+
 ---@return boolean ok, table? err
 function M.write(path, store, registry)
 	local text, err = json.encode(M.dump(store, registry))
 	if not text then
 		return false, err
 	end
+	ensure_parent(path)
 	local f, oerr = io.open(path, "w")
 	if not f then
 		return false, Err.new("persist_failed", "cannot write " .. tostring(path), { error = oerr })
