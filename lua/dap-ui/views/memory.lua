@@ -84,7 +84,7 @@ function M.refresh(o)
 	end
 	address = address or state.address
 	if address == nil then
-		state.error = "先给一个地址（按 a）"
+		state.error = "Give an address first (press a)"
 		M.notify_changed()
 		return false
 	end
@@ -112,7 +112,7 @@ function M.refresh(o)
 			end
 			state.hex = extra.hex or (body and body.hex) or ""
 			if (extra.unreadable_bytes or (body and body.unreadable_bytes) or 0) > 0 then
-				state.error = tostring(extra.unreadable_bytes or body.unreadable_bytes) .. " 字节不可读"
+				state.error = tostring(extra.unreadable_bytes or body.unreadable_bytes) .. " bytes unreadable"
 			end
 		end
 		M.notify_changed()
@@ -168,7 +168,7 @@ end
 local function rows()
 	local out = {}
 	if state.loading then
-		out[1] = { id = "mem:loading", kind = "muted", text = "(读取内存中…)", hl = "DapCoreMuted" }
+		out[1] = { id = "mem:loading", kind = "muted", text = "(reading memory…)", hl = "DapCoreMuted" }
 		return out
 	end
 	if state.error and state.hex == "" then
@@ -176,7 +176,7 @@ local function rows()
 		return out
 	end
 	if #state.hex == 0 then
-		out[1] = { id = "mem:empty", kind = "muted", text = "(按 a 输入地址)", hl = "DapCoreMuted" }
+		out[1] = { id = "mem:empty", kind = "muted", text = "(press a to enter an address)", hl = "DapCoreMuted" }
 		return out
 	end
 	local per = opts.bytes_per_row
@@ -248,7 +248,7 @@ local function keys()
 		end,
 		a = function()
 			local default = state.address and string.format("0x%x", state.address) or "0x0"
-			ask("地址", default, function(text)
+			ask("Address", default, function(text)
 				if text and text ~= "" then
 					M.refresh({ address = text })
 				end
@@ -259,7 +259,7 @@ local function keys()
 			if not addr then
 				return
 			end
-			ask("写入（hex 或字节逗号分隔）", "", function(text)
+			ask("Write (hex or comma-separated bytes)", "", function(text)
 				if not text or text == "" then
 					return
 				end
@@ -305,7 +305,7 @@ function M.register()
 	end
 	ui.register_section({
 		name = "memory",
-		title = "内存",
+		title = "Memory",
 		group = "right",
 		rows = rows,
 		on_select = on_select,

@@ -23,12 +23,12 @@ local BASE_SECTIONS = { "stack", "breakpoints", "watch", "sessions", "modules", 
 -- 存成同一张表（原地改内容），winbar/点击回调里引用的都是这张表。
 local SECTIONS = {}
 local TITLES = {
-	stack = "栈",
-	breakpoints = "断点",
-	watch = "监视",
-	sessions = "会话",
-	modules = "模块",
-	console = "输出",
+	stack = "Stack",
+	breakpoints = "Breakpoints",
+	watch = "Watches",
+	sessions = "Sessions",
+	modules = "Modules",
+	console = "Console",
 }
 
 local function refresh_sections()
@@ -289,11 +289,11 @@ function M.open_console_window(opts)
 	vim.bo[console_buf].swapfile = false
 	vim.bo[console_buf].filetype = "dapui-console"
 	vim.api.nvim_buf_set_name(console_buf, "dap-ui://console")
-	vim.keymap.set("n", "q", M.close_console_window, { buffer = console_buf, desc = "关掉输出窗口" })
+	vim.keymap.set("n", "q", M.close_console_window, { buffer = console_buf, desc = "Close output window" })
 	vim.keymap.set("n", "c", function()
 		model:console_clear()
 		console_redraw()
-	end, { buffer = console_buf, desc = "清空输出" })
+	end, { buffer = console_buf, desc = "Clear output" })
 	vim.keymap.set("n", "e", M.prompt_repl, { buffer = console_buf, desc = "REPL" })
 	console_redraw()
 	return console_win
@@ -349,7 +349,7 @@ local function handle_row(row)
 		end
 	elseif row.kind == "module" or row.kind == "source" then
 		if not open_file(row.path, 1) then
-			vim.notify("dap-ui: 打不开 " .. tostring(row.path), vim.log.levels.WARN)
+			vim.notify("dap-ui: cannot open " .. tostring(row.path), vim.log.levels.WARN)
 		end
 	elseif row.kind == "breakpoint" then
 		ui_core().apply({ type = "breakpoint.toggle", id = row.node.id })
@@ -364,21 +364,21 @@ local function keymaps(bufnr)
 	end
 	map("<CR>", function()
 		handle_row(view:current_row())
-	end, "dap-ui: 展开/选中")
+	end, "dap-ui: expand/select")
 	map("o", function()
 		handle_row(view:current_row())
-	end, "dap-ui: 展开/选中")
+	end, "dap-ui: expand/select")
 	map("<Tab>", function()
 		M.next_section(1)
-	end, "dap-ui: 下一个 section")
+	end, "dap-ui: next section")
 	map("<S-Tab>", function()
 		M.next_section(-1)
-	end, "dap-ui: 上一个 section")
+	end, "dap-ui: previous section")
 	map("s", function()
 		if current_section() == "modules" then
 			model:toggle_modules_mode()
 		end
-	end, "dap-ui: 模块 / 已加载源码")
+	end, "dap-ui: modules / loaded sources")
 	map("r", function()
 		if current_section() == "watch" then
 			ui_core().refresh_watches({}, function()
@@ -387,22 +387,22 @@ local function keymaps(bufnr)
 		else
 			model:refresh_values()
 		end
-	end, "dap-ui: 重新求值")
+	end, "dap-ui: re-evaluate")
 	map("q", function()
 		M.close()
-	end, "dap-ui: 关闭面板")
+	end, "dap-ui: close panel")
 	map("R", function()
 		redraw()
-	end, "dap-ui: 重绘")
+	end, "dap-ui: redraw")
 	map("C", function()
 		model:collapse_all()
 		redraw()
-	end, "dap-ui: 折叠全部变量")
+	end, "dap-ui: collapse all variables")
 	map("d", function()
 		if current_section() == "stack" then
 			M.data_breakpoint(view:current_row())
 		end
-	end, "dap-ui: 给变量设数据断点")
+	end, "dap-ui: set data breakpoint on variable")
 	map("e", function()
 		local section = current_section()
 		if section == "breakpoints" then
@@ -414,7 +414,7 @@ local function keymaps(bufnr)
 		else
 			M.prompt_repl()
 		end
-	end, "dap-ui: 编辑断点 / 监视表达式 / 变量 / REPL")
+	end, "dap-ui: edit breakpoint / watch / variable / REPL")
 	map("x", function()
 		local section = current_section()
 		if section == "breakpoints" then
@@ -422,12 +422,12 @@ local function keymaps(bufnr)
 		elseif section == "watch" then
 			M.delete_watch()
 		end
-	end, "dap-ui: 删除断点 / 监视表达式")
+	end, "dap-ui: delete breakpoint / watch")
 	map("a", function()
 		if current_section() == "watch" then
 			M.add_watch()
 		end
-	end, "dap-ui: 添加监视表达式")
+	end, "dap-ui: add watch expression")
 	-- 面板里不要占 <Space>（它常常是 leader）：用 t 启停
 	map("t", function()
 		local row = view:current_row()
@@ -436,7 +436,7 @@ local function keymaps(bufnr)
 		elseif current_section() == "watch" and row and row.watch then
 			M.toggle_watch(row.watch)
 		end
-	end, "dap-ui: 启用/禁用断点 / 监视表达式")
+	end, "dap-ui: enable/disable breakpoint / watch")
 	for _, def in ipairs(sections.list()) do
 		if type(def.keys) == "table" then
 			for lhs, fn in pairs(def.keys) do
@@ -455,7 +455,7 @@ local function keymaps(bufnr)
 		elseif section == "watch" then
 			M.clear_watches()
 		end
-	end, "dap-ui: 清空输出 / 监视")
+	end, "dap-ui: clear console / watches")
 end
 
 function M.next_section(delta)
@@ -551,17 +551,17 @@ function M.edit_breakpoint(bp)
 			return row and row.kind == "breakpoint" and row.node or nil
 		end)()
 	if not bp then
-		vim.notify("dap-ui: 光标不在断点行上", vim.log.levels.INFO)
+		vim.notify("dap-ui: cursor is not on a breakpoint row", vim.log.levels.INFO)
 		return
 	end
 	local p = bp.payload or {}
 	local fields = {
-		{ key = "condition", label = "条件 (condition)", default = "" },
-		{ key = "hit_condition", label = "命中次数 (hitCondition)", default = "" },
-		{ key = "log_message", label = "日志点 (logMessage)", default = "" },
+		{ key = "condition", label = "Condition", default = "" },
+		{ key = "hit_condition", label = "Hit count (hitCondition)", default = "" },
+		{ key = "log_message", label = "Log message (logMessage)", default = "" },
 	}
 	prompt._open({
-		title = "编辑断点 " .. tostring(bp.kind) .. " #" .. tostring(bp.id),
+		title = "Edit breakpoint " .. tostring(bp.kind) .. " #" .. tostring(bp.id),
 		fields = fields,
 		values = {
 			condition = p.condition or "",
@@ -581,7 +581,10 @@ function M.edit_breakpoint(bp)
 			local ok, res =
 				pcall(ui_core().apply, { type = "breakpoint.patch", id = bp.id, payload = patch, unset = unset })
 			if not ok or (type(res) == "table" and res.error) then
-				vim.notify("dap-ui: 改断点失败 " .. tostring(ok and res.error.message or res), vim.log.levels.WARN)
+				vim.notify(
+					"dap-ui: failed to update breakpoint " .. tostring(ok and res.error.message or res),
+					vim.log.levels.WARN
+				)
 			end
 		end,
 	})
@@ -607,8 +610,8 @@ function M.add_watch(expression)
 		return
 	end
 	prompt._open({
-		title = "添加监视表达式",
-		fields = { { key = "expression", label = "表达式" } },
+		title = "Add watch expression",
+		fields = { { key = "expression", label = "Expression" } },
 		values = { expression = prompt.last_history("watch") or "" },
 		on_submit = function(values)
 			local expr = values.expression
@@ -627,17 +630,17 @@ end
 function M.edit_variable(row)
 	row = row or (view and view:current_row())
 	if not row_is_variable(row) then
-		vim.notify("dap-ui: 光标不在变量行上", vim.log.levels.INFO)
+		vim.notify("dap-ui: cursor is not on a variable row", vim.log.levels.INFO)
 		return
 	end
 	local parent_ref = row.parent_ref
 	if not parent_ref then
-		vim.notify("dap-ui: 这个变量没有可写容器", vim.log.levels.INFO)
+		vim.notify("dap-ui: this variable has no writable container", vim.log.levels.INFO)
 		return
 	end
 	prompt._open({
-		title = "改变量 " .. tostring(row.node.name),
-		fields = { { key = "value", label = "值" } },
+		title = "Set variable " .. tostring(row.node.name),
+		fields = { { key = "value", label = "Value" } },
 		values = { value = row.node.value },
 		on_submit = function(values)
 			local _, err = ui_core().apply({
@@ -669,12 +672,12 @@ function M.edit_watch(w)
 	local row = view and view:current_row()
 	w = w or (row and row.watch) or nil
 	if not w then
-		vim.notify("dap-ui: 光标不在监视行上", vim.log.levels.INFO)
+		vim.notify("dap-ui: cursor is not on a watch row", vim.log.levels.INFO)
 		return
 	end
 	prompt._open({
-		title = "编辑监视表达式",
-		fields = { { key = "expression", label = "表达式" } },
+		title = "Edit watch expression",
+		fields = { { key = "expression", label = "Expression" } },
 		values = { expression = w.expression },
 		on_submit = function(values)
 			local expr = values.expression
@@ -725,7 +728,7 @@ function M.exceptions()
 	local snap = ui_core().snapshot()
 	local filters = snap.exception_filters or {}
 	if #filters == 0 then
-		vim.notify("dap-ui: 这个 adapter 没有声明异常断点 filter", vim.log.levels.INFO)
+		vim.notify("dap-ui: this adapter declares no exception breakpoint filters", vim.log.levels.INFO)
 		return
 	end
 	local existing = {}
@@ -739,7 +742,7 @@ function M.exceptions()
 	end
 	local fields, values = Tree.exception_fields(filters, snap.breakpoints and snap.breakpoints.list or {})
 	prompt._open({
-		title = "异常断点",
+		title = "Exception breakpoints",
 		fields = fields,
 		values = values,
 		on_submit = function(values)
@@ -822,7 +825,10 @@ function M.data_breakpoint(row)
 			return
 		end
 		if not body or not body.dataId then
-			vim.notify("dap-ui: adapter 说 " .. tostring(name) .. " 不能做数据断点", vim.log.levels.WARN)
+			vim.notify(
+				"dap-ui: adapter says " .. tostring(name) .. " cannot be used as a data breakpoint",
+				vim.log.levels.WARN
+			)
 			return
 		end
 		local ok, e = pcall(ui_core().apply, {
@@ -834,7 +840,7 @@ function M.data_breakpoint(row)
 			vim.notify("dap-ui: " .. tostring(e), vim.log.levels.WARN)
 			return
 		end
-		vim.notify("dap-ui: 数据断点 " .. tostring(body.description or name) .. " 已添加", vim.log.levels.INFO)
+		vim.notify("dap-ui: data breakpoint " .. tostring(body.description or name) .. " added", vim.log.levels.INFO)
 		redraw()
 	end)
 	return true
@@ -863,7 +869,7 @@ local function dump(name, args, label)
 	local field = QUERY_CAPABILITY[name]
 	if field and capability_missing(ui_core().snapshot(), field) then
 		M.show_console()
-		model:console_append(label .. " ✕ adapter 不支持 " .. name, "error")
+		model:console_append(label .. " ✕ adapter does not support " .. name, "error")
 		redraw()
 		return
 	end
@@ -885,7 +891,7 @@ function M.exception_info()
 	dump(
 		"exception_info",
 		{ thread_id = model.selected_thread or (model.stopped and model.stopped.thread_id) },
-		"异常详情"
+		"Exception details"
 	)
 end
 
@@ -893,7 +899,7 @@ end
 function M.goto_targets(line)
 	local cur = vim.api.nvim_win_get_cursor(0)
 	local path = vim.api.nvim_buf_get_name(0)
-	dump("goto_targets", { source = { path = path }, line = line or cur[1] }, "跳转目标")
+	dump("goto_targets", { source = { path = path }, line = line or cur[1] }, "Goto targets")
 end
 
 --- 表达式补全（supportsCompletionsRequest）。
@@ -903,7 +909,7 @@ function M.completions(text)
 		column = #(text or "") + 1,
 		frame_id = model.selected_frame,
 		line = vim.api.nvim_win_get_cursor(0)[1],
-	}, "补全")
+	}, "Completions")
 end
 
 --- 反汇编当前帧（supportsDisassembleRequest）。
@@ -914,7 +920,7 @@ function M.disassemble()
 			or tostring(model.selected_frame),
 		instruction_count = 40,
 		resolve_symbols = true,
-	}, "反汇编")
+	}, "Disassembly")
 end
 
 --- 读内存（supportsReadMemoryRequest）。
@@ -923,7 +929,7 @@ function M.read_memory(reference, offset, count)
 		memory_reference = reference or tostring(model.selected_frame),
 		offset = offset or 0,
 		count = count or 64,
-	}, "内存")
+	}, "Memory")
 end
 
 --- 弹出输入行（`:DapCoreUI repl` / 面板里按 e）。
@@ -936,7 +942,7 @@ function M.prompt_repl()
 	local prompt = require("dap-ui.prompt")
 	local ok = pcall(prompt.open, {
 		title = "REPL",
-		fields = { { key = "expression", label = "表达式", kind = "text" } },
+		fields = { { key = "expression", label = "Expression", kind = "text" } },
 		values = { expression = prompt.last_history("repl") or "" },
 		on_submit = function(values)
 			local expr = values.expression
@@ -986,7 +992,7 @@ function M.show_modules(mode)
 	redraw()
 end
 
---- 当前是"模块"还是"已加载源码"。
+--- 当前是"Modules"还是"已加载源码"。
 function M.module_mode()
 	return model and model.modules_mode or "modules"
 end

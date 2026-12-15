@@ -112,6 +112,9 @@ parent_session:_on_reverse_request({
 	command = "startDebugging",
 	arguments = { request = "launch", configuration = { type = "ghost" } },
 })
+vim.wait(500, function()
+	return false
+end, 50)
 expecting_dead_adapter = false
 check(true, "unknown adapter handled without hanging")
 

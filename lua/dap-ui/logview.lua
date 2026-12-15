@@ -23,10 +23,10 @@ local function render()
 	if ok and log and log.enabled and log.enabled() then
 		lines = log.tail(500)
 	else
-		lines = { "日志未开启：core.setup{ log = { enabled = true, wire = true } }" }
+		lines = { "Log disabled: core.setup{ log = { enabled = true, wire = true } }" }
 	end
 	if #lines == 0 then
-		lines = { "(还没有日志)" }
+		lines = { "(no log entries yet)" }
 	end
 	vim.bo[buf].modifiable = true
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -54,13 +54,13 @@ function M.open(opts)
 	local win = vim.api.nvim_get_current_win()
 	vim.api.nvim_win_set_buf(win, buf)
 	vim.wo[win].winfixheight = true
-	vim.wo[win].winbar = " 线日志"
+	vim.wo[win].winbar = " Wire log"
 	vim.keymap.set("n", "r", function()
 		render()
-	end, { buffer = buf, silent = true, desc = "dap-ui: 刷新日志" })
+	end, { buffer = buf, silent = true, desc = "dap-ui: refresh log" })
 	vim.keymap.set("n", "q", function()
 		M.close()
-	end, { buffer = buf, silent = true, desc = "dap-ui: 关日志窗口" })
+	end, { buffer = buf, silent = true, desc = "dap-ui: close log window" })
 	state.buf, state.win = buf, win
 	vim.api.nvim_set_current_win(anchor)
 	render()

@@ -37,7 +37,7 @@ end
 
 -- 没会话时：只读上下文也要能出（不能因为没 stop 就报错）
 local sync = ai.sync_context()
-check(has(sync, "会话: 无"), "无会话时 sync_context 可用", sync)
+check(has(sync, "Session: none"), "无会话时 sync_context 可用", sync)
 
 -- 工具列表与能力说明
 check(#ai.tools() >= 18, "工具数量", #ai.tools())
@@ -81,12 +81,12 @@ vim.wait(5000, function()
 	return text ~= nil
 end, 30)
 check(text ~= nil, "context 回调")
-check(has(text, "停住: breakpoint"), "带停住原因", text)
-check(has(text, "栈 (共"), "带栈", text)
+check(has(text, "Stopped: breakpoint"), "带停住原因", text)
+check(has(text, "Stack ("), "带栈", text)
 check(has(text, "#0 add"), "栈顶是被调函数", text)
 check(has(text, "Locals"), "带 Locals", text)
 check(has(text, "a = 0"), "Locals 有变量值", text)
-check(has(text, "只读投影"), "带回写约束提示", text)
+check(has(text, "read-only projection"), "带回写约束提示", text)
 check(has(text, script:match("[^/]+$")), "位置用文件名", text)
 check(not has(text, vim.fn.fnamemodify(script, ":h")), "不塞完整目录", text)
 
@@ -95,9 +95,9 @@ ai.context({ vars = 5, max_lines = 3 }, function(t)
 	text = t
 end)
 vim.wait(5000, function()
-	return has(text, "已截断")
+	return has(text, "truncated")
 end, 30)
-check(has(text, "已截断"), "max_lines 生效", text)
+check(has(text, "truncated"), "max_lines 生效", text)
 
 -- 写：改条件走工具 → core 里能读到
 local bp = core.snapshot().breakpoints.list[1]

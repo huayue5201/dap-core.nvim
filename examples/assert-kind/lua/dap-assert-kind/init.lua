@@ -79,7 +79,7 @@ end
 --- 描述符：这就是"新增一种断点类型"的全部内容。
 M.descriptor = {
 	name = M.kind,
-	label = "Assert 断点",
+	label = "Assert breakpoint",
 	position = "source",
 	scope = "buffer",
 	request = "setBreakpoints",

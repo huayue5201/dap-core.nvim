@@ -31,7 +31,7 @@ function M.eval_hint(msg)
 		msg:find("Expression evaluation in Rust not supported", 1, true)
 		or msg:find("no variable information is available", 1, true)
 	then
-		return 'Rust 调试需要调试信息：在 Cargo.toml 加 [profile.dev] debug = 2 和 split-debuginfo = "packed" 后重新 cargo build'
+		return 'Rust debugging needs debug info: add [profile.dev] debug = 2 and split-debuginfo = "packed" to Cargo.toml, then run cargo build again'
 	end
 	return nil
 end

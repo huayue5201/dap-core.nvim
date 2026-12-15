@@ -371,7 +371,7 @@ function Model:load_modules()
 	if caps_flag(snap, flag) == false then
 		self.modules = {
 			mode = mode,
-			error = "adapter 不支持" .. (mode == "sources" and " loadedSources" or " modules"),
+			error = "adapter does not support" .. (mode == "sources" and " loadedSources" or " modules"),
 		}
 		self:_changed()
 		return
@@ -401,7 +401,7 @@ function Model:load_modules()
 	end
 end
 
---- 在"模块"和"已加载源码"之间切。
+--- 在"Modules"和"已加载源码"之间切。
 function Model:toggle_modules_mode()
 	self.modules_mode = (self.modules_mode == "modules") and "sources" or "modules"
 	self:load_modules()

@@ -112,7 +112,7 @@ function M.context(opts, cb)
 		)
 		table.insert(parts, Context.watches_text(snap.watches and snap.watches.list) or "")
 		if o.output and o.output ~= "" then
-			table.insert(parts, "输出(尾):\n" .. o.output)
+			table.insert(parts, "Output (tail):\n" .. o.output)
 		end
 		table.insert(parts, Context.hint())
 		cb(Context.join(parts, { max_lines = o.max_lines }))
@@ -176,7 +176,7 @@ function M.prompt(name, context_text, cb)
 		end)
 	end
 	return M.context({}, function(text)
-		vim.notify(Context.render_prompt(name, text) or "未知模板: " .. tostring(name))
+		vim.notify(Context.render_prompt(name, text) or "Unknown template: " .. tostring(name))
 	end)
 end
 
@@ -205,7 +205,7 @@ end
 
 --- 给模型的一段"能力说明"（工具名 + 一句话 + 必填参数）。
 function M.describe()
-	local lines = { "可用工具（只写不读；读请先要上下文）:" }
+	local lines = { "Available tools (write-only; request context first for reads):" }
 	for _, tool in ipairs(Tools.list()) do
 		local req = {}
 		for key, spec in pairs(tool.params) do
@@ -243,7 +243,7 @@ function M.commands()
 			local name, payload = rest:match("^(%S+)%s*(.*)$")
 			local ok, args = pcall(vim.json.decode, payload ~= "" and payload or "{}")
 			if not ok then
-				vim.notify("dap-ai: 参数不是合法 JSON", vim.log.levels.ERROR)
+				vim.notify("dap-ai: arguments are not valid JSON", vim.log.levels.ERROR)
 				return
 			end
 			local res, err = M.call(name, args)
@@ -258,7 +258,7 @@ function M.commands()
 		else
 			vim.notify("dap-ai: DapAsk context|sync|tools|json|call", vim.log.levels.INFO)
 		end
-	end, { nargs = "*", desc = "dap-ai: 看模型会拿到什么上下文 / 工具列表", force = true })
+	end, { nargs = "*", desc = "dap-ai: show what context / tool list the model receives", force = true })
 end
 
 return M

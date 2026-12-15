@@ -42,7 +42,7 @@ M.actions = {
 	toggle_breakpoint = function()
 		local name = vim.api.nvim_buf_get_name(0)
 		if name == "" then
-			return notify_err({ message = "buffer 没有文件名，无法下断点" })
+			return notify_err({ message = "buffer has no file name, cannot set a breakpoint" })
 		end
 		local line = vim.api.nvim_win_get_cursor(0)[1]
 		local _, err = core().apply({ type = "breakpoint.toggle_at", anchor = { path = name, line = line } })
@@ -71,7 +71,7 @@ M.actions = {
 	run_to_cursor = function()
 		local name = vim.api.nvim_buf_get_name(0)
 		if name == "" then
-			return notify_err({ message = "buffer 没有文件名，无法运行到光标" })
+			return notify_err({ message = "buffer has no file name, cannot run to cursor" })
 		end
 		local line = vim.api.nvim_win_get_cursor(0)[1]
 		local _, err = core().run_to_cursor(line, { path = name })
@@ -88,7 +88,7 @@ M.actions = {
 		local c = core()
 		local snap = c.snapshot()
 		if not (snap and snap.stopped) then
-			return notify_err({ message = "没有停住的会话，无法跳转执行位置" })
+			return notify_err({ message = "no stopped session, cannot move the execution point" })
 		end
 		local name = vim.api.nvim_buf_get_name(0)
 		local line = vim.api.nvim_win_get_cursor(0)[1]
@@ -125,7 +125,7 @@ jump_breakpoint = function(delta)
 		end
 	end
 	if #list == 0 then
-		return notify_err({ message = "没有断点" })
+		return notify_err({ message = "no breakpoints" })
 	end
 	table.sort(list, function(a, b)
 		if a.path ~= b.path then
@@ -178,22 +178,22 @@ jump_breakpoint = function(delta)
 end
 
 M.defaults = {
-	["<F5>"] = { action = "continue_or_launch", desc = "dap: 继续 / 启动" },
-	["<S-F5>"] = { action = "stop", desc = "dap: 停止" },
-	["<F9>"] = { action = "toggle_breakpoint", desc = "dap: 切换断点" },
-	["<F10>"] = { action = "step_over", desc = "dap: 单步跳过" },
-	["<F11>"] = { action = "step_into", desc = "dap: 单步进入" },
-	["<S-F11>"] = { action = "step_out", desc = "dap: 单步跳出" },
-	["<F6>"] = { action = "pause", desc = "dap: 暂停" },
-	["<leader>du"] = { action = "toggle_panel", desc = "dap: 面板开关" },
-	["<leader>dR"] = { action = "run_to_cursor", desc = "dap: 运行到光标" },
-	["<leader>dg"] = { action = "goto_current_line", desc = "dap: 执行指针跳到当前行" },
-	["<leader>dL"] = { action = "launch_last", desc = "dap: 启动上次的配置" },
-	["<leader>dl"] = { action = "toggle_log", desc = "dap: 线日志窗口" },
-	["<leader>dr"] = { action = "toggle_repl_buffer", desc = "dap: REPL 缓冲区" },
-	["<leader>di"] = { action = "step_into_target", desc = "dap: 步进到指定目标" },
-	["]B"] = { action = "next_breakpoint", desc = "dap: 下一个断点" },
-	["[B"] = { action = "prev_breakpoint", desc = "dap: 上一个断点" },
+	["<F5>"] = { action = "continue_or_launch", desc = "dap: continue / launch" },
+	["<S-F5>"] = { action = "stop", desc = "dap: stop" },
+	["<F9>"] = { action = "toggle_breakpoint", desc = "dap: toggle breakpoint" },
+	["<F10>"] = { action = "step_over", desc = "dap: step over" },
+	["<F11>"] = { action = "step_into", desc = "dap: step into" },
+	["<S-F11>"] = { action = "step_out", desc = "dap: step out" },
+	["<F6>"] = { action = "pause", desc = "dap: pause" },
+	["<leader>du"] = { action = "toggle_panel", desc = "dap: toggle panel" },
+	["<leader>dR"] = { action = "run_to_cursor", desc = "dap: run to cursor" },
+	["<leader>dg"] = { action = "goto_current_line", desc = "dap: move execution pointer to current line" },
+	["<leader>dL"] = { action = "launch_last", desc = "dap: launch last configuration" },
+	["<leader>dl"] = { action = "toggle_log", desc = "dap: wire log window" },
+	["<leader>dr"] = { action = "toggle_repl_buffer", desc = "dap: REPL buffer" },
+	["<leader>di"] = { action = "step_into_target", desc = "dap: step into target" },
+	["]B"] = { action = "next_breakpoint", desc = "dap: next breakpoint" },
+	["[B"] = { action = "prev_breakpoint", desc = "dap: previous breakpoint" },
 }
 
 --- 应用键位。

@@ -76,7 +76,7 @@ describe("dap-ui 键位", function()
 		keymaps.actions.toggle_breakpoint()
 		assert_eq(0, core.snapshot().breakpoints.count)
 		assert(#notified >= 1)
-		assert(notified[1]:find("文件名", 1, true))
+		assert(notified[1]:find("file name", 1, true))
 	end)
 
 	it("命名 buffer 的当前行下断点", function()

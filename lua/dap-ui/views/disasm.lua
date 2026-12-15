@@ -47,7 +47,7 @@ function M.refresh(o)
 	local core = require("dap-core")
 	local snap = core.snapshot()
 	if not snap.stopped then
-		state.error = "未停止（先运行到断点再反汇编）"
+		state.error = "Not stopped (run to a breakpoint before disassembling)"
 		state.lines = {}
 		return false
 	end
@@ -57,7 +57,7 @@ function M.refresh(o)
 	end
 	local thread_id = (snap.stopped and snap.stopped.thread_id) or o.thread_id
 	if not thread_id then
-		state.error = "没有线程 id"
+		state.error = "no thread id"
 		return false
 	end
 	state.loading = true
@@ -66,7 +66,7 @@ function M.refresh(o)
 		if not reference then
 			state.loading = false
 			state.error =
-				"当前栈帧没有指令指针/内存引用（adapter 没提供 instructionPointerReference）"
+				"current frame has no instruction pointer / memory reference (adapter provided no instructionPointerReference)"
 			M.notify_changed()
 			return
 		end
@@ -108,7 +108,7 @@ function M.refresh(o)
 					})
 				end
 				state.lines = lines
-				state.error = #lines == 0 and "adapter 返回空反汇编" or nil
+				state.error = #lines == 0 and "adapter returned empty disassembly" or nil
 			end
 			M.notify_changed()
 			if o.on_done then
@@ -149,7 +149,7 @@ end
 local function rows()
 	local out = {}
 	if state.loading and #state.lines == 0 then
-		out[1] = { id = "disasm:loading", kind = "muted", text = "(反汇编中…)", hl = "DapCoreMuted" }
+		out[1] = { id = "disasm:loading", kind = "muted", text = "(disassembling…)", hl = "DapCoreMuted" }
 		return out
 	end
 	if state.error and #state.lines == 0 then
@@ -160,7 +160,7 @@ local function rows()
 		out[1] = {
 			id = "disasm:empty",
 			kind = "muted",
-			text = "(按 r 反汇编当前指令)",
+			text = "(press r to disassemble current instruction)",
 			hl = "DapCoreMuted",
 		}
 		return out
@@ -216,7 +216,7 @@ function M.register()
 	end
 	ui.register_section({
 		name = "disasm",
-		title = "反汇编",
+		title = "Disassembly",
 		group = "right",
 		rows = rows,
 		on_select = on_select,

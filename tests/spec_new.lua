@@ -138,7 +138,7 @@ describe("dap-ui.defaults 语言模板", function()
 		end
 		assert_true(defaults.language_for("python") ~= nil)
 		local py = defaults.build("python")
-		assert_eq("Python: 当前文件", py.name)
+		assert_eq("Python: Current File", py.name)
 		assert_eq("debugpy", py.type)
 		local go = defaults.build("go")
 		assert_eq("delve", go.type)

@@ -99,7 +99,7 @@ function M.pick(opts)
 			labels[i] = label(t)
 		end
 		schedule(function()
-			vim.ui.select(labels, { prompt = "步进到", kind = "dap-step-target" }, function(choice, idx)
+			vim.ui.select(labels, { prompt = "Step into", kind = "dap-step-target" }, function(choice, idx)
 				if not choice or not idx then
 					return
 				end

@@ -29,7 +29,7 @@ local function check(ok, what, detail)
 end
 
 check(info.python == "python3", "解释器来自显式参数", info.python)
-check(info.configuration == "Python: 当前文件", "默认配置已注册", info.configuration)
+check(info.configuration == "Python: Current File", "默认配置已注册", info.configuration)
 
 -- adapter 用 prepare 拼 transport（没有 command 字段）
 local def = require("dap-core.adapters").get("python")
@@ -52,8 +52,8 @@ vim.cmd("edit " .. vim.fn.fnameescape(script))
 vim.bo.filetype = "python"
 local default = core.default_configuration("python")
 check(default ~= nil, "filetype 有默认配置")
-check(default and default.name == "Python: 当前文件", "默认配置名字正确", default and default.name)
-check(core.default_configuration().name == "Python: 当前文件", "无参时取当前 buffer 的 filetype")
+check(default and default.name == "Python: Current File", "默认配置名字正确", default and default.name)
+check(core.default_configuration().name == "Python: Current File", "无参时取当前 buffer 的 filetype")
 
 -- 一条命令：启动当前文件
 core.apply({ type = "breakpoint.toggle_at", anchor = { path = script, line = 2 } })

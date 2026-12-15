@@ -55,9 +55,9 @@ function M.schema()
 		launch = {
 			type = "object",
 			properties = {
-				program = { type = "string", order = 1, description = "要调试的脚本" },
-				module = { type = "string", order = 2, description = "用 -m 跑的模块（与 program 二选一）" },
-				args = { type = "array", items = { type = "string" }, order = 3, description = "脚本参数" },
+				program = { type = "string", order = 1, description = "Script to debug" },
+				module = { type = "string", order = 2, description = "Module to run with -m (instead of program)" },
+				args = { type = "array", items = { type = "string" }, order = 3, description = "Script arguments" },
 				cwd = { type = "string", order = 4, default = "${workspaceFolder}" },
 				console = {
 					type = "string",
@@ -85,7 +85,7 @@ function M.setup(opts)
 	local core = require("dap-core")
 	local type_name = opts.type or "python"
 	local python = M.find_python(opts)
-	local name = opts.name or "Python: 当前文件"
+	local name = opts.name or "Python: Current File"
 
 	core.register_adapter({
 		type = type_name,

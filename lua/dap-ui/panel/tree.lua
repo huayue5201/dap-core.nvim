@@ -17,7 +17,7 @@ function M.label_thread(t)
 		return "?"
 	end
 	if tonumber(name) then
-		return "线程 " .. tostring(name)
+		return "Thread " .. tostring(name)
 	end
 	return tostring(name)
 end
@@ -96,8 +96,8 @@ function M.module_rows(st)
 				id = "modules:empty",
 				kind = "empty",
 				depth = 0,
-				text = mod.mode == "sources" and "（adapter 没有报告已加载源码）"
-					or "（adapter 没有报告模块）",
+				text = mod.mode == "sources" and "(adapter did not report loaded sources)"
+					or "(adapter did not report modules)",
 				hl = "DapCoreMuted",
 			},
 		}
@@ -188,7 +188,7 @@ function M.rows(st)
 				id = parent_id .. ":more",
 				kind = "more",
 				depth = depth,
-				text = "… 加载更多（已有 " .. tostring(page.size or #vars) .. " 个）",
+				text = "… load more (has " .. tostring(page.size or #vars) .. ")",
 				hl = "DapCoreMuted",
 				ref = ref,
 			})
@@ -204,7 +204,7 @@ function M.rows(st)
 				id = "watch:empty",
 				kind = "empty",
 				depth = 0,
-				text = "（没有监视表达式，按 a 添加）",
+				text = "(no watch expressions; press a to add)",
 				hl = "DapCoreMuted",
 			})
 		end
@@ -235,11 +235,14 @@ function M.rows(st)
 	if section == "sessions" then
 		local list = st.sessions or {}
 		if #list == 0 then
-			push({ id = "sessions:empty", kind = "empty", depth = 0, text = "（没有会话）", hl = "DapCoreMuted" })
+			push({ id = "sessions:empty", kind = "empty", depth = 0, text = "(no sessions)", hl = "DapCoreMuted" })
 		end
 		for i, sess in ipairs(list) do
 			local adapter = sess.adapter and (sess.adapter.name or sess.adapter.type) or "?"
-			local label = adapter .. "  " .. tostring(sess.phase or "?") .. (sess.parent_id and "  (子会话)" or "")
+			local label = adapter
+				.. "  "
+				.. tostring(sess.phase or "?")
+				.. (sess.parent_id and "  (child session)" or "")
 			local is_active = i == 1
 			push({
 				id = "session:" .. tostring(sess.id),
@@ -301,7 +304,7 @@ function M.rows(st)
 					hl = "DapCoreError",
 				})
 			elseif #frames == 0 then
-				push({ id = "frames:empty", kind = "muted", depth = 1, text = "(无栈帧)", hl = "DapCoreMuted" })
+				push({ id = "frames:empty", kind = "muted", depth = 1, text = "(no stack frames)", hl = "DapCoreMuted" })
 			end
 			for _, f in ipairs(frames) do
 				local fsel = st.selected_frame == f.id
@@ -370,7 +373,7 @@ function M.rows(st)
 		-- 按文件分组：断点多了平铺很难找。组顺序沿用 store 的顺序，同文件的本来就相邻。
 		local groups, order = {}, {}
 		for _, bp in ipairs(st.breakpoints or {}) do
-			local path = bp.payload and bp.payload.source and bp.payload.source.path or "（无文件）"
+			local path = bp.payload and bp.payload.source and bp.payload.source.path or "(no file)"
 			if not groups[path] then
 				groups[path] = {}
 				order[#order + 1] = path
@@ -472,7 +475,7 @@ function M.exception_fields(filters, list)
 	for _, f in ipairs(filters or {}) do
 		options[#options + 1] = {
 			value = f.filter,
-			label = (f.label or f.filter) .. (f.supports_condition and " (支持条件)" or ""),
+			label = (f.label or f.filter) .. (f.supports_condition and " (supports condition)" or ""),
 		}
 	end
 	for _, bp in ipairs(list or {}) do

@@ -21,10 +21,10 @@ M.GROUPS = {
 }
 
 local TITLES = {
-	stack = "栈",
-	watch = "监视",
-	breakpoints = "断点",
-	console = "输出",
+	stack = "Stack",
+	watch = "Watches",
+	breakpoints = "Breakpoints",
+	console = "Console",
 }
 
 local function title_of(name)
@@ -152,19 +152,19 @@ local function attach_keys(name, view)
 	end
 	map("<CR>", function()
 		handle_row(cur(), name)
-	end, "dap-ui: 展开/选中")
+	end, "dap-ui: expand/select")
 	map("o", function()
 		handle_row(cur(), name)
-	end, "dap-ui: 展开/选中")
+	end, "dap-ui: expand/select")
 	map("<Tab>", function()
 		cycle(name, 1)
-	end, "dap-ui: 下一个 section")
+	end, "dap-ui: next section")
 	map("<S-Tab>", function()
 		cycle(name, -1)
-	end, "dap-ui: 上一个 section")
+	end, "dap-ui: previous section")
 	map("R", function()
 		redraw()
-	end, "dap-ui: 重绘")
+	end, "dap-ui: redraw")
 	map("e", function()
 		local section = state.sections[name]
 		local row = cur()
@@ -177,7 +177,7 @@ local function attach_keys(name, view)
 		else
 			panel.prompt_repl()
 		end
-	end, "dap-ui: 编辑")
+	end, "dap-ui: edit")
 	map("x", function()
 		local section = state.sections[name]
 		local row = cur()
@@ -186,12 +186,12 @@ local function attach_keys(name, view)
 		elseif section == "watch" and row and row.watch then
 			panel.delete_watch(row.watch)
 		end
-	end, "dap-ui: 删除")
+	end, "dap-ui: delete")
 	map("a", function()
 		if state.sections[name] == "watch" then
 			panel.add_watch()
 		end
-	end, "dap-ui: 添加监视")
+	end, "dap-ui: add watch")
 	-- 用 t 而不是 <Space>：<Space> 是 leader，面板 buffer 里把它吃掉会让
 	-- <leader>dr 之类的键位在焦点落到面板时失效
 	map("t", function()
@@ -204,30 +204,30 @@ local function attach_keys(name, view)
 		elseif row.watch then
 			state.core.apply({ type = "watch.toggle", id = row.watch.id })
 		end
-	end, "dap-ui: 启用/停用")
+	end, "dap-ui: enable/disable")
 	map("c", function()
 		if state.sections[name] == "bottom" then
 			model():console_clear()
 			redraw()
 		end
-	end, "dap-ui: 清空输出")
+	end, "dap-ui: clear console")
 	map("d", function()
 		panel.data_breakpoint(cur())
-	end, "dap-ui: 数据断点")
+	end, "dap-ui: data breakpoint")
 	map("C", function()
 		model():collapse_all()
 		redraw()
-	end, "dap-ui: 折叠全部变量")
+	end, "dap-ui: collapse all variables")
 	map("q", function()
 		M.close()
-	end, "dap-ui: 关掉面板")
+	end, "dap-ui: close panel")
 	map("g?", function()
 		vim.notify(
-			"<CR>/o 展开 · <Tab> 切 section · e 编辑 · x 删除 · a 加监视 · t 启停\n"
-				.. "c 清空输出 · d 数据断点 · C 折叠全部 · R 重绘 · q 关闭 · <C-w> 跳窗口",
+			"<CR>/o expand · <Tab> switch section · e edit · x delete · a add watch · t enable/disable\n"
+				.. "c clear console · d data breakpoint · C collapse all · R redraw · q close · <C-w> switch window",
 			vim.log.levels.INFO
 		)
-	end, "dap-ui: 帮助")
+	end, "dap-ui: help")
 end
 
 local function winbar(name)

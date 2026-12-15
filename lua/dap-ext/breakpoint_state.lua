@@ -146,7 +146,7 @@ function M.setup(opts)
 	state.suppress = false
 	if opts.notify ~= false and count > 0 then
 		vim.schedule(function()
-			vim.notify("dap: 已恢复 " .. tostring(count) .. " 个断点", vim.log.levels.INFO)
+			vim.notify("dap: restored " .. tostring(count) .. " breakpoint(s)", vim.log.levels.INFO)
 		end)
 	end
 	local ok, core = pcall(require, "dap-core")

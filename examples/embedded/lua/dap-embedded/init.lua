@@ -101,7 +101,7 @@ function M.memory_rows(st, _snap)
 			id = "mem:empty",
 			kind = "muted",
 			depth = 0,
-			text = "（还没有读内存；按 r 重读上次地址）",
+			text = "(no memory read yet; press r to re-read last address)",
 			hl = "DapCoreMuted",
 		}
 		return rows
@@ -178,7 +178,7 @@ function M.setup(opts)
 	local ui = require("dap-ui")
 	ui.register_section({
 		name = "memory",
-		title = "内存",
+		title = "Memory",
 		group = opts.section_group or "right",
 		rows = M.memory_rows,
 		keys = {
@@ -191,7 +191,7 @@ function M.setup(opts)
 			w = function(row)
 				if row and row.node then
 					require("dap-ui.prompt").open({
-						title = "写内存 " .. tostring(row.node.address),
+						title = "Write memory " .. tostring(row.node.address),
 						fields = { { key = "data", label = "hex" } },
 						values = { data = "" },
 						on_submit = function(values)

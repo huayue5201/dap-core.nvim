@@ -12,11 +12,11 @@ vim.api.nvim_create_user_command("DapCoreInfo", function()
 	local core = require("dap-core")
 	local snap = core.snapshot()
 	print(
-		("dap-core: %d 个会话, %d 个断点, %d 个配置, %d 个 adapter"):format(
+		("dap-core: %d sessions, %d breakpoints, %d configurations, %d adapters"):format(
 			#snap.sessions,
 			#snap.breakpoints.list,
 			#snap.configurations,
 			#core.adapters()
 		)
 	)
-end, { desc = "dap-core: 打印一行状态" })
+end, { desc = "dap-core: print one-line status" })

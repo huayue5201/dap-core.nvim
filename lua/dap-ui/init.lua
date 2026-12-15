@@ -207,7 +207,7 @@ local function subscribe()
 		local name = type(spec) == "table" and (spec.name or (spec.arguments and spec.arguments.name)) or nil
 		util.schedule(function()
 			vim.notify(
-				"dap: 正在启动调试" .. (name and (" · " .. tostring(name)) or "") .. "…",
+				"dap: starting debug session" .. (name and (" · " .. tostring(name)) or "") .. "…",
 				vim.log.levels.INFO
 			)
 		end)
@@ -217,7 +217,7 @@ local function subscribe()
 	end)
 	on("session.running", function(payload)
 		util.schedule(function()
-			vim.notify("dap: 调试已启动", vim.log.levels.INFO)
+			vim.notify("dap: debug session started", vim.log.levels.INFO)
 		end)
 		if panel then
 			panel.on_event("session.started", payload)
@@ -249,7 +249,7 @@ local function subscribe()
 			payload.hint = hint
 		end
 		util.schedule(function()
-			local text = "dap-ui: 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg)
+			local text = "dap-ui: failed to start debugging (" .. tostring(stage) .. "）: " .. tostring(msg)
 			if hint then
 				text = text .. "\n" .. hint
 			end
@@ -276,7 +276,7 @@ local function subscribe()
 					local code = payload and payload.exit_code
 					util.schedule(function()
 						vim.notify(
-							"dap: 调试进程已退出"
+							"dap: debuggee exited"
 								.. (code ~= nil and ("（exit code " .. tostring(code) .. "）") or ""),
 							vim.log.levels.INFO
 						)
@@ -303,22 +303,25 @@ function M.error_message(err)
 	local code = err.code
 	local msg = tostring(err.message or code or "unknown error")
 	if code == "not_stopped" then
-		return "当前没有暂停，先让程序停在断点上（F5 / <leader>dr，或断点）"
+		return "not paused; stop the program at a breakpoint first (F5 / <leader>dr, or a breakpoint)"
 	end
 	if code == "unsupported" then
 		local cap = err.detail and err.detail.capability
-		return "adapter 不支持该能力" .. (cap and ("（" .. tostring(cap) .. "）") or "")
+		return "adapter does not support this capability" .. (cap and ("（" .. tostring(cap) .. "）") or "")
 	end
 	if code == "invalid_config" then
 		local probs = err.detail and err.detail.problems
 		if type(probs) == "table" and #probs > 0 then
 			local first = probs[1]
-			return "配置校验失败：" .. tostring(first.field or "") .. " " .. tostring(first.message or "")
+			return "configuration validation failed: "
+				.. tostring(first.field or "")
+				.. " "
+				.. tostring(first.message or "")
 		end
-		return "配置校验失败（检查字段类型/必填项，:DapCoreUI config 可编辑）"
+		return "configuration validation failed (check field types/required fields; edit with :DapCoreUI config)"
 	end
 	if code == "invalid_payload" or code == "invalid_args" then
-		return "参数不合法：" .. msg
+		return "invalid arguments: " .. msg
 	end
 	return msg
 end
@@ -354,12 +357,12 @@ function M.error_hint(msg)
 	msg = tostring(msg or ""):lower()
 	if msg:find("does not exist", 1, true) or msg:find("no such file or directory", 1, true) then
 		if msg:find("target/debug", 1, true) or msg:find("program", 1, true) or msg:find(".dSYM", 1, true) then
-			return "提示：检查配置里的 program 路径；Rust 先执行 cargo build，C/C++ 先编译；路径不对可用 :DapCoreUI config 重新选择配置。"
+			return "Hint: check the program path in the configuration; run cargo build for Rust or build first for C/C++; if the path is wrong, pick the configuration again with :DapCoreUI config."
 		end
-		return "提示：配置里的路径不存在；检查 cwd / program；:checkhealth dap-core 可查看工具链。"
+		return "Hint: a path in the configuration does not exist; check cwd / program; :checkhealth dap-core shows toolchain status."
 	end
 	if msg:find("not found", 1, true) or msg:find("enoent", 1, true) or msg:find("eacces", 1, true) then
-		return "提示：adapter 或程序未安装/不在 PATH；运行 :checkhealth dap-core 检查，或安装对应调试器。"
+		return "Hint: the adapter or program is not installed/not on PATH; run :checkhealth dap-core or install the debugger."
 	end
 	if
 		msg:find("connection refused", 1, true)
@@ -367,13 +370,13 @@ function M.error_hint(msg)
 		or msg:find("tunnel", 1, true)
 		or msg:find("timeout", 1, true)
 	then
-		return "提示：adapter 没起来或端口/网络不对；看 :DapCoreUI log 的 wire 日志，确认启动命令与端口。"
+		return "Hint: the adapter did not start or the port/network is wrong; check the wire log with :DapCoreUI log and verify the command and port."
 	end
 	if msg:find("protocol_closed", 1, true) or msg:find("exited", 1, true) or msg:find("request failed", 1, true) then
-		return "提示：adapter 异常退出或拒绝了请求；看 :DapCoreUI log（<leader>dl）的 wire 日志排查。"
+		return "Hint: the adapter exited unexpectedly or rejected the request; inspect the wire log with :DapCoreUI log (<leader>dl)."
 	end
 	if msg:find("unresolved_input", 1, true) then
-		return "提示：缺少 ${input:...} 的值，重启后会弹表单，或在 launch.json 的 inputs 里给 default。"
+		return "Hint: a ${input:...} value is missing; restart to get the form, or set a default in launch.json inputs."
 	end
 	return nil
 end
@@ -670,7 +673,7 @@ function M.commands()
 			if panel and panel.help then
 				panel.help()
 			else
-				vim.notify("dap-ui: 帮助见 :help dap-core 或面板内 g?", vim.log.levels.INFO)
+				vim.notify("dap-ui: see :help dap-core or press g? in the panel", vim.log.levels.INFO)
 			end
 		elseif sub == "step-target" then
 			M.step_into_target()
@@ -683,7 +686,7 @@ function M.commands()
 			local report, err = M.load_launch_json()
 			vim.notify(
 				err and ("dap-ui: " .. tostring(err.message))
-					or ("dap-ui: 已注册 " .. tostring(report and report.added or 0) .. " 条配置")
+					or ("dap-ui: registered " .. tostring(report and report.added or 0) .. " configuration(s)")
 			)
 		elseif sub == "exceptions" then
 			M.exceptions()
@@ -735,9 +738,9 @@ function M.commands()
 		elseif sub == "stream" then
 			local name = args.fargs[2]
 			if name then
-				M.open_stream(name, { title = "流 " .. name })
+				M.open_stream(name, { title = "Stream " .. name })
 			else
-				vim.notify("dap-ui: 流名字列表: " .. table.concat(M.streams.list(), ", "), vim.log.levels.INFO)
+				vim.notify("dap-ui: streams: " .. table.concat(M.streams.list(), ", "), vim.log.levels.INFO)
 			end
 		else
 			vim.notify("dap-ui: unknown subcommand " .. sub, vim.log.levels.WARN)

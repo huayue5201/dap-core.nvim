@@ -48,14 +48,14 @@ local DEFAULT_ICONS = {
 }
 
 local DEFAULT_SECTIONS = {
-	watches = { label = "监视", keymap = "W" },
-	scopes = { label = "作用域", keymap = "S" },
-	exceptions = { label = "异常", keymap = "E" },
-	breakpoints = { label = "断点", keymap = "B" },
-	threads = { label = "线程", keymap = "T" },
+	watches = { label = "Watches", keymap = "W" },
+	scopes = { label = "Scopes", keymap = "S" },
+	exceptions = { label = "Exceptions", keymap = "E" },
+	breakpoints = { label = "Breakpoints", keymap = "B" },
+	threads = { label = "Threads", keymap = "T" },
 	repl = { label = "REPL", keymap = "R" },
-	sessions = { label = "会话", keymap = "K" },
-	console = { label = "输出", keymap = "C" },
+	sessions = { label = "Sessions", keymap = "K" },
+	console = { label = "Console", keymap = "C" },
 }
 
 local DEFAULT_KEYMAPS = {
@@ -791,7 +791,7 @@ local function render_console()
 		end
 	end
 	if #lines == 0 then
-		empty_view(needle and ('没有匹配 "' .. needle .. '" 的输出') or "No output")
+		empty_view(needle and ('No output matching "' .. needle .. '"') or "No output")
 		return
 	end
 	set_lines(state.buf, lines, hls)
@@ -943,7 +943,7 @@ function M.format_status(status, progress)
 	if type(progress) == "table" and #progress > 0 then
 		local p = progress[1]
 		local pct = tonumber(p.percentage)
-		local text = tostring(p.title or "进度")
+		local text = tostring(p.title or "Progress")
 		if pct then
 			text = text .. " " .. tostring(math.floor(pct)) .. "%"
 		end
@@ -1140,9 +1140,9 @@ local function edit_watch(expression, opts)
 	opts = opts or {}
 	local value = expression or ""
 	prompt.open({
-		title = opts.title or "监视表达式",
+		title = opts.title or "Watch expression",
 		fields = {
-			{ key = "expression", label = "表达式", kind = "text", default = "" },
+			{ key = "expression", label = "Expression", kind = "text", default = "" },
 		},
 		values = { expression = value },
 		on_submit = function(values)
@@ -1184,12 +1184,12 @@ local function copy_value()
 	local w = row.watch
 	local value = w.result and tostring(w.result.value or "") or (w.error and tostring(w.error)) or ""
 	pcall(vim.fn.setreg, "+", value)
-	vim.notify("dap-view: 已复制 " .. value, vim.log.levels.INFO)
+	vim.notify("dap-view: copied " .. value, vim.log.levels.INFO)
 end
 
 local function add_watch()
 	edit_watch("", {
-		title = "添加监视表达式",
+		title = "Add watch expression",
 		on_submit = function(expr)
 			if expr ~= "" then
 				apply_intent({ type = "watch.add", expression = expr })
@@ -1205,7 +1205,7 @@ local function edit_watch_expression()
 		return
 	end
 	edit_watch(row.watch.expression, {
-		title = "修改监视表达式",
+		title = "Edit watch expression",
 		on_submit = function(expr)
 			if expr ~= "" and expr ~= row.watch.expression then
 				apply_intent({ type = "watch.remove", id = row.watch.id })
@@ -1239,8 +1239,8 @@ local function set_variable_value()
 	end
 	local v = row.variable
 	prompt.open({
-		title = "修改变量 " .. tostring(v.name),
-		fields = { { key = "value", label = "值", kind = "text", default = "" } },
+		title = "Set variable " .. tostring(v.name),
+		fields = { { key = "value", label = "Value", kind = "text", default = "" } },
 		values = { value = tostring(v.value or "") },
 		on_submit = function(values)
 			apply_intent({
@@ -1271,7 +1271,7 @@ local function copy_scope_value()
 	end
 	local text = tostring(value)
 	pcall(vim.fn.setreg, "+", text)
-	vim.notify("dap-view: 已复制 " .. text, vim.log.levels.INFO)
+	vim.notify("dap-view: copied " .. text, vim.log.levels.INFO)
 end
 
 local function add_variable_watch()
@@ -1297,12 +1297,12 @@ local function copy_console_line()
 	local lnum = vim.api.nvim_win_get_cursor(state.win)[1]
 	local text = vim.api.nvim_buf_get_lines(state.buf, lnum - 1, lnum, false)[1] or ""
 	pcall(vim.fn.setreg, "+", text)
-	vim.notify("dap-view: 已复制", vim.log.levels.INFO)
+	vim.notify("dap-view: copied", vim.log.levels.INFO)
 end
 
 local function filter_console()
 	local current = state.console_filter or ""
-	vim.ui.input({ prompt = "过滤 Console（空 = 清除）: ", default = current }, function(input)
+	vim.ui.input({ prompt = "Filter console (empty = clear): ", default = current }, function(input)
 		if input == nil then
 			return
 		end
@@ -1334,8 +1334,8 @@ local function set_exception_condition()
 		return
 	end
 	prompt.open({
-		title = "异常断点条件 " .. tostring(row.filter.label or row.filter.filter),
-		fields = { { key = "condition", label = "条件", kind = "text", default = "" } },
+		title = "Exception breakpoint condition " .. tostring(row.filter.label or row.filter.filter),
+		fields = { { key = "condition", label = "Condition", kind = "text", default = "" } },
 		values = { condition = tostring((row.bp.payload or {}).condition or "") },
 		on_submit = function(values)
 			apply_intent({
@@ -1432,9 +1432,9 @@ function M.help_lines()
 	if sc and type(sc.label) == "string" then
 		label = sc.label
 	end
-	local lines = help_mod.format(maps, "当前视图：" .. label)
+	local lines = help_mod.format(maps, "Current view: " .. label)
 	lines[#lines + 1] = ""
-	lines[#lines + 1] = "  q 关闭 / g? 帮助；其它键位见上面（来自当前 buffer 的实际映射）"
+	lines[#lines + 1] = "  q close / g? help; see above for other keys (from this buffer's actual mappings)"
 	return lines
 end
 
@@ -1463,15 +1463,15 @@ local function show_help()
 		height = height,
 		style = "minimal",
 		border = "rounded",
-		title = " dap-view 帮助 ",
+		title = " dap-view help ",
 		title_pos = "center",
 	})
 	local function close()
 		pcall(vim.api.nvim_win_close, win, true)
 	end
-	vim.keymap.set("n", "q", close, { buffer = buf, desc = "关闭帮助" })
-	vim.keymap.set("n", "<Esc>", close, { buffer = buf, desc = "关闭帮助" })
-	vim.keymap.set("n", "g?", close, { buffer = buf, desc = "关闭帮助" })
+	vim.keymap.set("n", "q", close, { buffer = buf, desc = "Close help" })
+	vim.keymap.set("n", "<Esc>", close, { buffer = buf, desc = "Close help" })
+	vim.keymap.set("n", "g?", close, { buffer = buf, desc = "Close help" })
 	pcall(vim.api.nvim_set_current_win, w)
 end
 
@@ -1493,26 +1493,26 @@ local function attach_switch_keys(buf)
 	end
 	map(buf, "n", cfg.keymaps.base.next_view, function()
 		M.cycle_section(1)
-	end, "dap-view: 下一个视图")
+	end, "dap-view: next view")
 	map(buf, "n", cfg.keymaps.base.prev_view, function()
 		M.cycle_section(-1)
-	end, "dap-view: 上一个视图")
+	end, "dap-view: previous view")
 	map(buf, "n", cfg.keymaps.base.jump_to_first, function()
 		local list = section_list()
 		if list[1] then
 			M.switch_section(list[1].name)
 		end
-	end, "dap-view: 第一个视图")
+	end, "dap-view: first view")
 	map(buf, "n", cfg.keymaps.base.jump_to_last, function()
 		local list = section_list()
 		if list[#list] then
 			M.switch_section(list[#list].name)
 		end
-	end, "dap-view: 最后一个视图")
-	map(buf, "n", cfg.keymaps.base.help, show_help, "dap-view: 帮助")
+	end, "dap-view: last view")
+	map(buf, "n", cfg.keymaps.base.help, show_help, "dap-view: help")
 	map(buf, "n", "q", function()
 		M.close()
-	end, "dap-view: 关闭")
+	end, "dap-view: close")
 end
 
 local function attach_section_keys(buf)
@@ -1523,45 +1523,51 @@ local function attach_section_keys(buf)
 			if row and row.kind == "frame" then
 				jump_to_frame(row)
 			end
-		end, "dap-view: 跳到帧")
+		end, "dap-view: jump to frame")
 	elseif state.section == "scopes" then
-		map(buf, "n", cfg.keymaps.scopes.toggle, toggle_variable_or_scope, "dap-view: 展开/折叠")
-		map(buf, "n", cfg.keymaps.scopes.set_value, set_variable_value, "dap-view: 改变量值")
-		map(buf, "n", cfg.keymaps.scopes.copy_value, copy_scope_value, "dap-view: 复制值")
-		map(buf, "n", cfg.keymaps.scopes.add_watch, add_variable_watch, "dap-view: 加为监视")
+		map(buf, "n", cfg.keymaps.scopes.toggle, toggle_variable_or_scope, "dap-view: expand/collapse")
+		map(buf, "n", cfg.keymaps.scopes.set_value, set_variable_value, "dap-view: set variable value")
+		map(buf, "n", cfg.keymaps.scopes.copy_value, copy_scope_value, "dap-view: copy value")
+		map(buf, "n", cfg.keymaps.scopes.add_watch, add_variable_watch, "dap-view: add to watches")
 	elseif state.section == "watches" then
-		map(buf, "n", cfg.keymaps.watches.toggle, toggle_watch, "dap-view: 刷新/展开")
-		map(buf, "n", cfg.keymaps.watches.copy_value, copy_value, "dap-view: 复制值")
-		map(buf, "n", cfg.keymaps.watches.delete_expression, delete_watch, "dap-view: 删除")
-		map(buf, "n", cfg.keymaps.watches.append_expression, add_watch, "dap-view: 添加")
-		map(buf, "n", cfg.keymaps.watches.insert_expression, add_watch, "dap-view: 插入")
-		map(buf, "n", cfg.keymaps.watches.edit_expression, edit_watch_expression, "dap-view: 编辑")
+		map(buf, "n", cfg.keymaps.watches.toggle, toggle_watch, "dap-view: refresh/expand")
+		map(buf, "n", cfg.keymaps.watches.copy_value, copy_value, "dap-view: copy value")
+		map(buf, "n", cfg.keymaps.watches.delete_expression, delete_watch, "dap-view: delete")
+		map(buf, "n", cfg.keymaps.watches.append_expression, add_watch, "dap-view: add")
+		map(buf, "n", cfg.keymaps.watches.insert_expression, add_watch, "dap-view: insert")
+		map(buf, "n", cfg.keymaps.watches.edit_expression, edit_watch_expression, "dap-view: edit")
 	elseif state.section == "breakpoints" then
-		map(buf, "n", cfg.keymaps.breakpoints.jump_to_breakpoint, breakpoint_jump, "dap-view: 跳转断点")
-		map(buf, "n", cfg.keymaps.breakpoints.toggle_breakpoint, breakpoint_toggle, "dap-view: 启停断点")
-		map(buf, "n", cfg.keymaps.breakpoints.delete_breakpoint, breakpoint_delete, "dap-view: 删除断点")
+		map(buf, "n", cfg.keymaps.breakpoints.jump_to_breakpoint, breakpoint_jump, "dap-view: jump to breakpoint")
+		map(buf, "n", cfg.keymaps.breakpoints.toggle_breakpoint, breakpoint_toggle, "dap-view: toggle breakpoint")
+		map(buf, "n", cfg.keymaps.breakpoints.delete_breakpoint, breakpoint_delete, "dap-view: delete breakpoint")
 		map(buf, "n", cfg.keymaps.breakpoints.set_condition, function()
-			breakpoint_patch("condition", "断点条件")
-		end, "dap-view: 条件断点")
+			breakpoint_patch("condition", "Breakpoint condition")
+		end, "dap-view: conditional breakpoint")
 		map(buf, "n", cfg.keymaps.breakpoints.set_log_message, function()
-			breakpoint_patch("log_message", "日志消息")
-		end, "dap-view: 日志断点")
+			breakpoint_patch("log_message", "Log message")
+		end, "dap-view: logpoint")
 	elseif state.section == "exceptions" then
-		map(buf, "n", cfg.keymaps.exceptions.toggle_filter, toggle_exception, "dap-view: 开关异常断点")
-		map(buf, "n", cfg.keymaps.exceptions.set_condition, set_exception_condition, "dap-view: 异常条件")
-		map(buf, "n", cfg.keymaps.exceptions.clear_condition, clear_exception_condition, "dap-view: 清除异常条件")
+		map(buf, "n", cfg.keymaps.exceptions.toggle_filter, toggle_exception, "dap-view: toggle exception breakpoint")
+		map(buf, "n", cfg.keymaps.exceptions.set_condition, set_exception_condition, "dap-view: exception condition")
+		map(
+			buf,
+			"n",
+			cfg.keymaps.exceptions.clear_condition,
+			clear_exception_condition,
+			"dap-view: clear exception condition"
+		)
 	elseif state.section == "sessions" then
-		map(buf, "n", cfg.keymaps.sessions.switch_session, switch_session, "dap-view: 切换会话")
+		map(buf, "n", cfg.keymaps.sessions.switch_session, switch_session, "dap-view: switch session")
 	elseif state.section == "console" then
 		local ck = cfg.keymaps.console or {}
 		if ck.clear then
-			map(buf, "n", ck.clear, clear_console, "dap-view: 清空 Console")
+			map(buf, "n", ck.clear, clear_console, "dap-view: clear console")
 		end
 		if ck.copy_value then
-			map(buf, "n", ck.copy_value, copy_console_line, "dap-view: 复制当前行")
+			map(buf, "n", ck.copy_value, copy_console_line, "dap-view: copy current line")
 		end
 		if ck.filter then
-			map(buf, "n", ck.filter, filter_console, "dap-view: 过滤 Console")
+			map(buf, "n", ck.filter, filter_console, "dap-view: filter console")
 		end
 	end
 end
@@ -1780,7 +1786,7 @@ function M.on_event(event, payload)
 	end
 	if event == "session.stopped" then
 		state.had_stop = true
-		state.status = "已暂停"
+		state.status = "Paused"
 		state.model:on_stopped(payload)
 		state.model:sync_threads(snap())
 		if cfg.auto_open and not M.is_open() then
@@ -1788,26 +1794,26 @@ function M.on_event(event, payload)
 		end
 		M.render()
 	elseif event == "session.continued" then
-		state.status = "运行中"
+		state.status = "Running"
 		state.model:reset({ keep_thread = true })
 		M.render()
 	elseif event == "session.exited" then
 		local code = payload and payload.exit_code
 		local suffix = code ~= nil and ("（exit code " .. tostring(code) .. "）") or ""
-		state.status = "已退出" .. suffix
-		state.model:console_append("── 调试进程已退出" .. suffix .. " ──", "console")
+		state.status = "Exited" .. suffix
+		state.model:console_append("── debuggee exited" .. suffix .. " ──", "console")
 		state.model:reset({ keep_thread = true })
 		M.render()
 	elseif event == "session.launching" then
 		-- 按 <leader>dr 立刻给反馈：面板先打开，等 attach/initialize 的那几秒不是"没反应"
 		state.had_stop = false
-		state.status = "启动中…"
+		state.status = "Starting…"
 		if cfg.auto_open and not M.is_open() then
 			M.open()
 		end
 		M.render()
 	elseif event == "session.started" then
-		state.status = "运行中"
+		state.status = "Running"
 		state.model:reset()
 		local s0 = snap()
 		local sess = s0 and s0.sessions and s0.sessions[1]
@@ -1815,14 +1821,14 @@ function M.on_event(event, payload)
 		if (tostring(at):find("lldb", 1, true) or at == "codelldb") and tostring(at):find("debugpy") == nil then
 			local seen = false
 			for _, row in ipairs(state.model.console or {}) do
-				if tostring(row.text or ""):find("lldb-dap 的 Console", 1, true) then
+				if tostring(row.text or ""):find("lldb-dap console", 1, true) then
 					seen = true
 					break
 				end
 			end
 			if not seen then
 				state.model:console_append(
-					"提示：lldb-dap 的 Console 是命令模式：表达式写 ?expr，命令直接输入（如 bt / frame variable）",
+					"Hint: lldb-dap console uses command mode: prefix expressions with ?expr, or type commands directly (e.g. bt / frame variable)",
 					"muted"
 				)
 			end
@@ -1836,8 +1842,8 @@ function M.on_event(event, payload)
 		local err = payload and payload.err
 		local msg = type(err) == "table" and (err.message or err.code) or tostring(err or "unknown error")
 		local stage = payload and payload.stage or "debug"
-		state.status = "启动失败（" .. tostring(stage) .. "）"
-		local line = "✕ 启动调试失败（" .. tostring(stage) .. "）: " .. tostring(msg)
+		state.status = "Failed to start (" .. tostring(stage) .. "）"
+		local line = "✕ Failed to start debugging (" .. tostring(stage) .. "）: " .. tostring(msg)
 		if payload and payload.hint then
 			line = line .. "\n  " .. tostring(payload.hint)
 		end
@@ -1850,12 +1856,12 @@ function M.on_event(event, payload)
 	elseif event == "session.terminated" or event == "session.closed" then
 		state.model:reset()
 		if event == "session.terminated" then
-			if not state.status or state.status == "运行中" or state.status == "已暂停" then
-				state.status = "已结束"
+			if not state.status or state.status == "Running" or state.status == "Paused" then
+				state.status = "Ended"
 			end
 		elseif payload and payload.reason ~= "restart" then
-			if not state.status or state.status == "运行中" or state.status == "已暂停" then
-				state.status = "已结束"
+			if not state.status or state.status == "Running" or state.status == "Paused" then
+				state.status = "Ended"
 			end
 		end
 		-- 不自动关面板：否则无断点/秒退时用户看不到任何反馈；保留输出 section 方便查看
@@ -1953,7 +1959,7 @@ function M.data_breakpoint(row)
 	local s = snap()
 	local caps = s.capabilities or {}
 	if type(caps) == "table" and next(caps) ~= nil and caps.supportsDataBreakpoints ~= true then
-		M.dump("dataBreakpointInfo", "✗ adapter 不支持 dataBreakpoints", true)
+		M.dump("dataBreakpointInfo", "✗ adapter does not support dataBreakpoints", true)
 		return nil
 	end
 	core_mod.query("data_breakpoint_info", { variables_reference = ref, name = name }, function(err, body)
@@ -1962,7 +1968,7 @@ function M.data_breakpoint(row)
 			return
 		end
 		if not (body and body.dataId) then
-			M.dump("dataBreakpointInfo", "adapter 没有为这个变量提供 dataId", true)
+			M.dump("dataBreakpointInfo", "adapter provided no dataId for this variable", true)
 			return
 		end
 		local r = apply_intent({
@@ -1971,7 +1977,7 @@ function M.data_breakpoint(row)
 			payload = { data_id = body.dataId, access_type = "write", label = tostring(name) },
 		})
 		if r then
-			M.dump("dataBreakpointInfo", "已添加数据断点 " .. tostring(name))
+			M.dump("dataBreakpointInfo", "Data breakpoint added " .. tostring(name))
 		end
 	end)
 	return true
@@ -1995,7 +2001,7 @@ function M.goto_targets(line)
 	local s = snap()
 	local caps = s.capabilities
 	if type(caps) == "table" and next(caps) ~= nil and caps.supportsGotoTargetsRequest ~= true then
-		M.dump("gotoTargets", "✗ adapter 不支持 gotoTargets", true)
+		M.dump("gotoTargets", "✗ adapter does not support gotoTargets", true)
 		return nil
 	end
 	core_mod.query("goto_targets", {
@@ -2014,7 +2020,7 @@ end
 function M.completions(text)
 	local caps = snap().capabilities
 	if type(caps) == "table" and next(caps) ~= nil and caps.supportsCompletionsRequest ~= true then
-		M.dump("completions", "✗ adapter 不支持 completions", true)
+		M.dump("completions", "✗ adapter does not support completions", true)
 		return nil
 	end
 	core_mod.query(
@@ -2034,13 +2040,13 @@ end
 function M.disassemble()
 	local caps = snap().capabilities
 	if type(caps) == "table" and next(caps) ~= nil and caps.supportsDisassembleRequest ~= true then
-		M.dump("disassemble", "✗ adapter 不支持 disassemble", true)
+		M.dump("disassemble", "✗ adapter does not support disassemble", true)
 		return nil
 	end
 	local frame = state.model and state.model:selected_frame_node()
 	local ref = frame and frame.instructionPointerReference
 	if not ref then
-		M.dump("disassemble", "当前帧没有 instructionPointerReference", true)
+		M.dump("disassemble", "current frame has no instructionPointerReference", true)
 		return nil
 	end
 	core_mod.query("disassemble", {
@@ -2066,7 +2072,7 @@ end
 function M.read_memory(reference, offset, count)
 	local caps = snap().capabilities
 	if type(caps) == "table" and next(caps) ~= nil and caps.supportsReadMemoryRequest ~= true then
-		M.dump("readMemory", "✗ adapter 不支持 readMemory", true)
+		M.dump("readMemory", "✗ adapter does not support readMemory", true)
 		return nil
 	end
 	core_mod.query("read_memory", {
@@ -2102,7 +2108,7 @@ end
 function M.prompt_repl()
 	prompt.open({
 		title = "dap REPL",
-		fields = { { key = "expression", label = "表达式", kind = "text", default = "" } },
+		fields = { { key = "expression", label = "Expression", kind = "text", default = "" } },
 		on_submit = function(values)
 			M.repl(values.expression)
 		end,
@@ -2113,7 +2119,7 @@ function M.exceptions()
 	local s = snap()
 	local filters = s.exception_filters or {}
 	if #filters == 0 then
-		vim.notify("dap-ui: 当前 adapter 没有异常断点 filter", vim.log.levels.WARN)
+		vim.notify("dap-ui: this adapter has no exception breakpoint filters", vim.log.levels.WARN)
 		return false
 	end
 	M.switch_section("exceptions")
@@ -2132,11 +2138,11 @@ function M.edit_breakpoint(bp)
 	end
 	local payload = bp.payload or {}
 	prompt.open({
-		title = "编辑断点 " .. tostring(payload.line or ""),
+		title = "Edit breakpoint " .. tostring(payload.line or ""),
 		fields = {
-			{ key = "condition", label = "条件", kind = "text", default = "" },
-			{ key = "hit_condition", label = "命中条件", kind = "text", default = "" },
-			{ key = "log_message", label = "日志消息", kind = "text", default = "" },
+			{ key = "condition", label = "Condition", kind = "text", default = "" },
+			{ key = "hit_condition", label = "Hit condition", kind = "text", default = "" },
+			{ key = "log_message", label = "Log message", kind = "text", default = "" },
 		},
 		values = {
 			condition = tostring(payload.condition or ""),
@@ -2161,7 +2167,7 @@ function M.edit_breakpoint(bp)
 end
 
 function M.show_modules()
-	vim.notify("dap-ui: dap-view 布局没有 模块 section，可切换 layout = 'panel'", vim.log.levels.INFO)
+	vim.notify("dap-ui: dap-view layout has no Modules section; switch to layout = 'panel'", vim.log.levels.INFO)
 	return false
 end
 
@@ -2235,7 +2241,7 @@ function M.setup(opts, core)
 				callback = function()
 					define_hl(cfg.highlights, true)
 				end,
-				desc = "dap-view: 跟随 colorscheme 重算高亮回退",
+				desc = "dap-view: recompute highlight fallbacks on ColorScheme",
 			})
 		end
 	end

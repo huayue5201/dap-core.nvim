@@ -72,12 +72,12 @@ local function has(name, pat)
 end
 
 vim.wait(3000, function()
-	return has("left", "MainThread")
+	return has("left", "MainThread") and has("left", "add")
 end, 20)
 check(has("left", "MainThread"), "左栏显示线程", text("left"))
 check(has("left", "add"), "左栏显示栈帧", text("left"))
 local right_winbar = vim.wo[sm.winid("right")].winbar or ""
-check(right_winbar:find("监视", 1, true) ~= nil, "右栏 winbar 列出组内 section", right_winbar)
+check(right_winbar:find("Watches", 1, true) ~= nil, "右栏 winbar 列出组内 section", right_winbar)
 
 -- 右边切到断点 section
 sm.focus("right")

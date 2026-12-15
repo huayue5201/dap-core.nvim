@@ -147,9 +147,10 @@ local function eval_expr(expr, frame_id, on_done)
 		if err then
 			local msg = tostring(err.message or err)
 			if err.code == "not_active" or msg:find("not running", 1, true) then
-				msg = "当前没有活动调试会话：先按 <leader>dr 启动调试，程序停在断点后再求值"
+				msg =
+					"No active debug session: press <leader>dr to start debugging, then evaluate after the program stops at a breakpoint"
 			elseif err.code == "illegal_request" then
-				msg = msg .. "（当前会话阶段不允许求值）"
+				msg = msg .. "(evaluation is not allowed in the current session phase)"
 			end
 			lines = { "✕ " .. msg }
 			local hint = require("dap-ui.util").eval_hint(msg)
@@ -193,7 +194,7 @@ local function process_jobs()
 		local util = require("dap-ui.util")
 		util.schedule(function()
 			append_error(
-				"当前没有活动调试会话：先按 <leader>dr 启动调试，程序停在断点后再求值"
+				"No active debug session: press <leader>dr to start debugging, then evaluate after the program stops at a breakpoint"
 			)
 			next_job()
 		end)
@@ -262,7 +263,7 @@ function M.complete()
 			set_input(text .. items[1])
 			return
 		end
-		vim.ui.select(items, { prompt = "补全" }, function(choice)
+		vim.ui.select(items, { prompt = "Completions" }, function(choice)
 			if choice then
 				set_input(text .. choice)
 			end
@@ -478,7 +479,7 @@ function M.open(opts)
 	if not opts.no_winbar then
 		vim.keymap.set("n", "q", function()
 			M.close()
-		end, { buffer = buf, silent = true, desc = "dap-ui: 关掉 REPL" })
+		end, { buffer = buf, silent = true, desc = "dap-ui: close REPL" })
 	end
 	if not opts.win then
 		vim.api.nvim_set_current_win(anchor)

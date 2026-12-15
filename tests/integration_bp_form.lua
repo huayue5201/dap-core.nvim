@@ -83,7 +83,7 @@ local fields, values = Tree.exception_fields({
 	{ filter = "uncaught", label = "Uncaught", supports_condition = true },
 }, { { kind = "exception", payload = { filter = "uncaught" } } })
 check(#fields[1].options == 2, "两个 filter 选项")
-check(fields[1].options[2].label:find("支持条件") ~= nil, "选项标签标出支持条件")
+check(fields[1].options[2].label:find("supports condition") ~= nil, "选项标签标出支持条件")
 check(#values.filters == 1 and values.filters[1] == "uncaught", "已启用的 filter 作为初值")
 
 -- 面板键位：断点 section 里 `e` 编辑、`x` 删除（走真实 keymap，而不是直接调函数）

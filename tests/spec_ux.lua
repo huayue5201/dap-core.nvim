@@ -175,14 +175,14 @@ describe("尼尔森原则相关纯函数", function()
 	end)
 
 	it("状态文字附带进度百分比", function()
-		assert_eq("已暂停", dv.format_status("已暂停", {}))
-		assert_eq("运行中 · 下载 42%", dv.format_status("运行中", { { title = "下载", percentage = 42.7 } }))
+		assert_eq("Paused", dv.format_status("Paused", {}))
+		assert_eq("Running · 下载 42%", dv.format_status("Running", { { title = "下载", percentage = 42.7 } }))
 		assert_eq("编译", dv.format_status("", { { title = "编译" } }))
 	end)
 
 	it("错误码翻译成可执行的中文文案", function()
 		local ui2 = require("dap-ui")
-		assert_true(ui2.error_message({ code = "not_stopped" }):find("停", 1, true))
+		assert_true(ui2.error_message({ code = "not_stopped" }):find("paused", 1, true))
 		local u = ui2.error_message({ code = "unsupported", detail = { capability = "supportsGotoTargetsRequest" } })
 		assert_true(u:find("supportsGotoTargetsRequest", 1, true) ~= nil)
 		local c = ui2.error_message({

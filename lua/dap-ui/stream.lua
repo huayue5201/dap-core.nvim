@@ -94,7 +94,7 @@ function M.open(name, opts)
 	pcall(vim.api.nvim_set_current_win, win)
 	vim.keymap.set("n", "q", function()
 		M.close(name)
-	end, { buffer = buf, silent = true, desc = "dap-ui: 关掉流窗口" })
+	end, { buffer = buf, silent = true, desc = "dap-ui: close stream window" })
 	if st then
 		-- 窗口被关过但 buffer 还在：复用原有 buffer 与排队内容
 		st.buf, st.win, st.title = buf, win, opts.title or name

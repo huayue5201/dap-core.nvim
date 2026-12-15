@@ -138,7 +138,7 @@ function M.build(filetype, name)
 		return nil
 	end
 	local config = lang.config()
-	config.name = name or (lang.label .. ": 当前文件")
+	config.name = name or (lang.label .. ": Current File")
 	return config
 end
 
@@ -231,7 +231,7 @@ function M.setup(o)
 		local ok, _, err = pcall(M.load_launch_json)
 		if ok and err and err.message then
 			util.schedule(function()
-				vim.notify("dap-ui: launch.json 读取失败: " .. tostring(err.message), vim.log.levels.WARN)
+				vim.notify("dap-ui: failed to load launch.json: " .. tostring(err.message), vim.log.levels.WARN)
 			end)
 		end
 	end

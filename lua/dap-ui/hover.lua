@@ -386,25 +386,25 @@ local function attach_float_keys(buf, source_win)
 	local function close_back()
 		close_float(true)
 	end
-	vim.keymap.set("n", "q", close_back, { buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" })
+	vim.keymap.set("n", "q", close_back, { buffer = buf, silent = true, nowait = true, desc = "dap-ui: close hover" })
 	vim.keymap.set(
 		"n",
 		"<Esc>",
 		close_back,
-		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" }
+		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: close hover" }
 	)
-	vim.keymap.set("n", "K", close_back, { buffer = buf, silent = true, nowait = true, desc = "dap-ui: 关闭悬停" })
+	vim.keymap.set("n", "K", close_back, { buffer = buf, silent = true, nowait = true, desc = "dap-ui: close hover" })
 	vim.keymap.set(
 		"n",
 		"<CR>",
 		toggle_at_cursor,
-		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: 展开/收起" }
+		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: toggle expand" }
 	)
 	vim.keymap.set(
 		"n",
 		"<2-LeftMouse>",
 		toggle_at_cursor,
-		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: 展开/收起" }
+		{ buffer = buf, silent = true, nowait = true, desc = "dap-ui: toggle expand" }
 	)
 	-- 离开浮窗（例如按 <C-w>w、鼠标点击源码）时清掉状态，避免下次 K 误判
 	vim.api.nvim_create_autocmd("WinLeave", {
@@ -439,17 +439,14 @@ function M.hover(opts)
 	local ok, snap = pcall(core.snapshot)
 	if not ok or not snap or not snap.stopped then
 		if not (opts and opts.silent) then
-			vim.notify(
-				"dap-ui: 当前没有暂停，无法求值（先让程序停在断点上）",
-				vim.log.levels.INFO
-			)
+			vim.notify("dap-ui: not paused, cannot evaluate (stop at a breakpoint first)", vim.log.levels.INFO)
 		end
 		return false
 	end
 	if not opts.expression then
 		local ft = vim.bo.filetype
 		if ft == "dap-view" or ft == "dap-repl" then
-			vim.notify("dap-ui: 请回到源码窗口再求值", vim.log.levels.INFO)
+			vim.notify("dap-ui: return to a source window to evaluate", vim.log.levels.INFO)
 			return false
 		end
 	end
@@ -460,7 +457,7 @@ function M.hover(opts)
 		expr = M.expression_from()
 	end
 	if not expr then
-		vim.notify("dap-ui: 光标下没有可求值的表达式", vim.log.levels.INFO)
+		vim.notify("dap-ui: no expression under cursor", vim.log.levels.INFO)
 		return false
 	end
 

@@ -9,11 +9,11 @@ local M = {}
 --- 意图 → { desc, params = { [name] = { type, desc, required? } }, example }
 local META = {
 	["breakpoint.add_at"] = {
-		desc = "在编辑器锚点处新建断点。anchor 是 {path, line}，可选 column/name/address/data_id；kind 不给则用该位置的默认类型。",
+		desc = "Create a breakpoint at an editor anchor. anchor is {path, line}, optionally column/name/address/data_id; if kind is omitted the default kind for that location is used.",
 		params = {
-			anchor = { type = "table", desc = "锚点：{path, line} 或 {path, line, column} 或 {filter=...}" },
-			kind = { type = "string", desc = "断点类型，见 core.breakpoint_kinds" },
-			payload = { type = "table", desc = "额外 payload（condition/hit_condition/log_message/expression）" },
+			anchor = { type = "table", desc = "Anchor: {path, line} or {path, line, column} or {filter=...}" },
+			kind = { type = "string", desc = "Breakpoint kind, see core.breakpoint_kinds" },
+			payload = { type = "table", desc = "Extra payload (condition/hit_condition/log_message/expression)" },
 		},
 		example = {
 			type = "breakpoint.add_at",
@@ -22,57 +22,60 @@ local META = {
 		},
 	},
 	["breakpoint.toggle_at"] = {
-		desc = "锚点处没有就新建、有就启用、已启用则删除。UI 的“按一下”就是它。",
+		desc = "Add at anchor if absent, enable if present, delete if enabled. This is what a UI click does.",
 		params = {
-			anchor = { type = "table", desc = "同 breakpoint.add_at" },
-			kind = { type = "string", desc = "断点类型" },
-			payload = { type = "table", desc = "新建时附带的 payload" },
+			anchor = { type = "table", desc = "Same as breakpoint.add_at" },
+			kind = { type = "string", desc = "Breakpoint kind" },
+			payload = { type = "table", desc = "Payload to attach when creating" },
 		},
 	},
 	["breakpoint.add"] = {
-		desc = "直接给 kind + payload 建断点（不经过锚点，用于 function/data/instruction 等非行断点）。",
+		desc = "Create a breakpoint directly from kind + payload (bypassing anchors; for non-line kinds such as function/data/instruction).",
 		params = {
-			kind = { type = "string", desc = "断点类型" },
-			payload = { type = "table", desc = "该类型的 payload" },
+			kind = { type = "string", desc = "Breakpoint kind" },
+			payload = { type = "table", desc = "Payload for that kind" },
 		},
 	},
 	["breakpoint.patch"] = {
-		desc = "修改断点 payload（条件/命中次数/日志点）。清空某字段要放进 unset，不能靠空字符串。",
+		desc = "Patch a breakpoint payload (condition/hit_condition/logpoint). Put removed fields in unset; empty strings do not delete them.",
 		params = {
-			id = { type = "string", desc = "断点 id" },
-			payload = { type = "table", desc = "要合并的字段" },
-			unset = { type = "table", desc = "要删除的字段名列表" },
+			id = { type = "string", desc = "Breakpoint id" },
+			payload = { type = "table", desc = "Fields to merge" },
+			unset = { type = "table", desc = "List of field names to remove" },
 		},
 	},
 	["breakpoint.remove"] = {
-		desc = "删除一个断点。",
-		params = { id = { type = "string", desc = "断点 id" } },
+		desc = "Delete a breakpoint.",
+		params = { id = { type = "string", desc = "Breakpoint id" } },
 	},
 	["breakpoint.set_enabled"] = {
-		desc = "启用/禁用一个断点（禁用只影响下发，不丢条件）。",
-		params = { id = { type = "string", desc = "断点 id" }, enabled = { type = "boolean", desc = "true 启用" } },
+		desc = "Enable/disable a breakpoint (disabling only affects sending; conditions are kept).",
+		params = {
+			id = { type = "string", desc = "Breakpoint id" },
+			enabled = { type = "boolean", desc = "true to enable" },
+		},
 	},
 	["breakpoint.toggle"] = {
-		desc = "按 id 切换启用/禁用。",
-		params = { id = { type = "string", desc = "断点 id" } },
+		desc = "Toggle enabled/disabled by id.",
+		params = { id = { type = "string", desc = "Breakpoint id" } },
 	},
-	["breakpoint.clear"] = { desc = "清空所有断点。" },
+	["breakpoint.clear"] = { desc = "Clear all breakpoints." },
 	["breakpoint.import"] = {
-		desc = "批量导入断点（data 形如 [{kind=..., payload=...}]）。",
-		params = { data = { type = "table", desc = "断点数组" } },
+		desc = "Import breakpoints in bulk (data like [{kind=..., payload=...}]).",
+		params = { data = { type = "table", desc = "Array of breakpoints" } },
 	},
 	["session.start"] = {
-		desc = "用完整 spec 启动 adapter：{type, request, command, args, cwd, env, initialize}。",
-		params = { spec = { type = "table", desc = "启动描述" } },
+		desc = "Start an adapter with a full spec: {type, request, command, args, cwd, env, initialize}.",
+		params = { spec = { type = "table", desc = "Launch spec" } },
 	},
 	["session.launch"] = {
-		desc = "启动调试：config 可以是配置名/下标，也可以直接给整张配置表（这样不用先 config.add，一步启动）。整张表会按 adapter 的字段契约校验，字段不全报 invalid_config（先调 config_schema 查字段）。",
+		desc = "Launch debugging: config may be a configuration name/index or a full configuration table (launch in one step without config.add). A full table is validated against the adapter schema; missing fields return invalid_config (query config_schema first).",
 		params = {
 			config = {
 				type = "string|table",
-				desc = "配置名，或整张配置 {name, type, request, ...adapter 字段}",
+				desc = "Configuration name, or a full configuration {name, type, request, ...adapter fields}",
 			},
-			overrides = { type = "table", desc = "覆盖字段" },
+			overrides = { type = "table", desc = "Override fields" },
 		},
 		example = {
 			type = "session.launch",
@@ -80,132 +83,132 @@ local META = {
 		},
 	},
 	["session.stop"] = {
-		desc = '停止调试；reason = "terminate" 时尽量 terminate 目标进程，默认 disconnect。',
+		desc = 'Stop debugging; with reason = "terminate" try to terminate the debuggee, default disconnect.',
 		params = { reason = { type = "string", desc = "terminate|disconnect|detach" } },
 	},
 	["session.restart"] = {
-		desc = "重启当前会话（默认整轮重启，断点自动重新下发）。",
+		desc = "Restart the current session (full restart by default; breakpoints are re-sent automatically).",
 		params = {
-			mode = { type = "string", desc = "full（默认）| request" },
-			args = { type = "table", desc = "重启参数" },
+			mode = { type = "string", desc = "full (default) | request" },
+			args = { type = "table", desc = "Restart options" },
 		},
 	},
 	["session.resume"] = {
-		desc = "继续运行（continue）。线程省略时用当前停住的那个。",
+		desc = "Continue execution (continue). Uses the currently stopped thread if omitted.",
 		params = {
-			session_id = { type = "string", desc = "会话 id（默认活跃会话）" },
-			thread_id = { type = "integer", desc = "线程 id" },
+			session_id = { type = "string", desc = "Session id (defaults to the active session)" },
+			thread_id = { type = "integer", desc = "Thread id" },
 		},
 	},
 	["session.pause"] = {
-		desc = "暂停正在运行的会话（pause）。",
+		desc = "Pause a running session (pause).",
 		params = {
-			session_id = { type = "string", desc = "会话 id" },
-			thread_id = { type = "integer", desc = "线程 id" },
+			session_id = { type = "string", desc = "Session id" },
+			thread_id = { type = "integer", desc = "Thread id" },
 		},
 	},
 	["session.step"] = {
-		desc = '单步；kind = "next" | "stepIn" | "stepOut" | "stepBack" | "reverseContinue"（后两个需要 adapter 支持）。',
+		desc = 'Step; kind = "next" | "stepIn" | "stepOut" | "stepBack" | "reverseContinue" (the last two require adapter support).',
 		params = {
 			kind = { type = "string", desc = "next|stepIn|stepOut|stepBack|reverseContinue" },
-			session_id = { type = "string", desc = "会话 id" },
-			thread_id = { type = "integer", desc = "线程 id" },
+			session_id = { type = "string", desc = "Session id" },
+			thread_id = { type = "integer", desc = "Thread id" },
 		},
 	},
 	["variable.set"] = {
-		desc = "给已停住会话里的某个变量赋值（需 adapter 支持 setVariable）。variables_reference 取自 scopes/variables 结果。",
+		desc = "Assign a value to a variable in a stopped session (requires setVariable). variables_reference comes from scopes/variables results.",
 		params = { variables_reference = "integer", name = "string", value = "string" },
 	},
 	["expression.set"] = {
-		desc = "给表达式赋值（需 adapter 支持 setExpression），适合改属性或调用 setter。省略 frame_id 用栈顶帧。",
+		desc = "Assign a value via expression (requires setExpression); useful for properties or setters. Uses the top frame if frame_id is omitted.",
 		params = { expression = "string", value = "string", frame_id = "integer?" },
 	},
 	["session.run_to_cursor"] = {
-		desc = "运行到指定行：放一个一次性断点再继续，命中后该断点自动消失。",
+		desc = "Run to a line: set a temporary breakpoint and continue; it is removed automatically when hit.",
 		params = { line = "integer", path = "string?" },
 	},
 	["session.goto"] = {
-		desc = "让执行指针跳到指定行（gotoTargets + goto，需 adapter 支持），不改变调用栈，只移动当前帧的执行位置。",
+		desc = "Move the execution pointer to a line (gotoTargets + goto, requires adapter support) without changing the call stack.",
 		params = { line = "integer", path = "string?", column = "integer?", thread_id = "integer?" },
 	},
 	["watch.add"] = {
-		desc = "加一个监视表达式；每次停住按当前帧求值（同表达式自动去重）。",
+		desc = "Add a watch expression; evaluated in the current frame on every stop (deduplicated).",
 		params = {
-			expression = { type = "string", desc = "如 retries、len(items)" },
-			label = { type = "string", desc = "显示名（可选）" },
+			expression = { type = "string", desc = "e.g. retries, len(items)" },
+			label = { type = "string", desc = "Display label (optional)" },
 		},
 	},
 	["watch.remove"] = {
-		desc = "删掉一个监视表达式。",
+		desc = "Remove a watch expression.",
 		params = { id = { type = "string", desc = "watch id" } },
 	},
 	["watch.toggle"] = {
-		desc = "启用/停用监视表达式（停用会清掉上次结果）。",
+		desc = "Enable/disable a watch expression (disabling clears its last result).",
 		params = { id = { type = "string", desc = "watch id" } },
 	},
 	["breakpoint.data_info"] = {
-		desc = "问 adapter 某个变量能否作为数据断点目标（返回 dataId，配合 kind=data 的断点使用）。",
+		desc = "Ask the adapter whether a variable can be a data breakpoint (returns dataId for a kind=data breakpoint).",
 		params = {
-			variables_reference = { type = "integer", desc = "变量所在容器的 variablesReference" },
-			name = { type = "string", desc = "变量名（支持 a.b 这类子路径）" },
-			frame_id = { type = "integer", desc = "栈帧 id，可选" },
+			variables_reference = { type = "integer", desc = "variablesReference of the containing scope" },
+			name = { type = "string", desc = "Variable name (supports sub-paths like a.b)" },
+			frame_id = { type = "integer", desc = "Frame id, optional" },
 		},
 	},
 	["watch.clear"] = {
-		desc = "清空所有监视表达式。",
+		desc = "Clear all watch expressions.",
 		params = {},
 	},
 	["session.request"] = {
-		desc = "发任意 DAP 请求（逃生口）。回包与错误同样走 cb/事件，不会抛异常。",
+		desc = "Send an arbitrary DAP request (escape hatch). Responses and errors go through cb/events; never throws.",
 		params = {
 			command = { type = "string", desc = "DAP command" },
 			args = { type = "table", desc = "DAP arguments" },
 		},
 	},
 	["session.focus"] = {
-		desc = "切换“活跃会话”（多会话时 UI/查询默认作用在它上面）。",
-		params = { session_id = { type = "string", desc = "会话 id" } },
+		desc = "Switch the active session (UI/queries default to it when multiple sessions exist).",
+		params = { session_id = { type = "string", desc = "Session id" } },
 	},
 	["config.add"] = {
-		desc = "注册一条 launch configuration（含变量替换）。",
-		params = { config = { type = "table", desc = "配置表，至少含 name/type/request" } },
+		desc = "Register a launch configuration (with variable substitution).",
+		params = { config = { type = "table", desc = "Configuration table with at least name/type/request" } },
 	},
 	["config.remove"] = {
-		desc = "删除一条 configuration。",
-		params = { name = { type = "string", desc = "配置名" } },
+		desc = "Remove a configuration.",
+		params = { name = { type = "string", desc = "Configuration name" } },
 	},
 	["config.add_input"] = {
-		desc = '登记一个 ${input:ID} 定义（launch.json 的 inputs 条目），例如 {id="x", type="promptString", default="a"}。',
+		desc = 'Register a ${input:ID} definition (launch.json inputs entry), e.g. {id="x", type="promptString", default="a"}.',
 		params = {
-			input = { type = "table", desc = "input 定义，至少含 id" },
+			input = { type = "table", desc = "Input definition with at least id" },
 		},
 	},
 	["config.set_filetype"] = {
-		desc = '把文件类型绑定到一条配置（"开 .py 文件时默认启动哪条"），name 省略即解绑。',
+		desc = "Bind a filetype to a configuration (name omitted unbinds).",
 		params = {
-			filetype = { type = "string", desc = "vim filetype，如 python/go/javascript" },
-			name = { type = "string", desc = "配置名" },
+			filetype = { type = "string", desc = "Vim filetype, e.g. python/go/javascript" },
+			name = { type = "string", desc = "Configuration name" },
 		},
 	},
 	["config.schema"] = {
-		desc = "查某个 adapter 的配置字段契约（来自它的 configurationAttributes）：返回 fields[{key,kind,required,default,enum}]。先查再填 session.launch 的 config。",
+		desc = "Query an adapter's configuration field schema (from configurationAttributes): returns fields[{key,kind,required,default,enum}]. Query before passing config to session.launch.",
 		params = {
-			adapter_type = { type = "string", desc = "adapter 名（debugpy/delve/…）" },
-			request = { type = "string", desc = "launch（默认）或 attach" },
+			adapter_type = { type = "string", desc = "Adapter name (debugpy/delve/…)" },
+			request = { type = "string", desc = "launch (default) or attach" },
 		},
 		example = { type = "config.schema", adapter_type = "debugpy" },
 	},
 	["config.add_compound"] = {
-		desc = '登记一个 compound（同时启动多条配置）：{name="both", configurations={"前端","后端"}, stop_all=false}。',
-		params = { compound = { type = "table", desc = "compound 定义" } },
+		desc = 'Register a compound (launch multiple configurations together): {name="both", configurations={"Frontend","Backend"}, stop_all=false}.',
+		params = { compound = { type = "table", desc = "Compound definition" } },
 	},
 	["session.launch_compound"] = {
-		desc = "按名字启动 compound：逐条 launch，返回 {sessions=[id...], failed=[{name,err}]}。",
-		params = { name = { type = "string", desc = "compound 名" } },
+		desc = "Launch a compound by name: launches each member; returns {sessions=[id...], failed=[{name,err}]}.",
+		params = { name = { type = "string", desc = "Compound name" } },
 	},
 	["config.set_input"] = {
-		desc = "给 ${input:NAME} 赋值。",
-		params = { name = { type = "string", desc = "input 名" }, value = { desc = "值" } },
+		desc = "Set the value of ${input:NAME}.",
+		params = { name = { type = "string", desc = "Input name" }, value = { desc = "Value" } },
 	},
 }
 

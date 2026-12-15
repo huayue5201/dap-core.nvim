@@ -49,24 +49,24 @@ function M.session_text(snap)
 	local snapshots = snap.sessions or {}
 	local s = snapshots[1]
 	if not s then
-		return "会话: 无"
+		return "Session: none"
 	end
-	local parts = { "会话: " .. tostring(s.adapter and s.adapter.type or "?") .. " · " .. tostring(s.phase) }
+	local parts = { "Session: " .. tostring(s.adapter and s.adapter.type or "?") .. " · " .. tostring(s.phase) }
 	if s.stopped then
 		local why = tostring(s.stopped.reason or "stopped")
 		if s.stopped.description and s.stopped.description ~= "" then
 			why = why .. " (" .. M.compact(s.stopped.description, 60) .. ")"
 		end
-		table.insert(parts, "停住: " .. why)
+		table.insert(parts, "Stopped: " .. why)
 		if s.stopped.thread_id then
-			table.insert(parts, "线程: " .. tostring(s.stopped.thread_id))
+			table.insert(parts, "Thread: " .. tostring(s.stopped.thread_id))
 		end
 	end
 	if s.capabilities_known == false then
-		table.insert(parts, "能力: 未协商")
+		table.insert(parts, "Capabilities: not negotiated")
 	end
 	if #snapshots > 1 then
-		table.insert(parts, "其他会话: " .. (#snapshots - 1) .. " 个")
+		table.insert(parts, "Other sessions: " .. (#snapshots - 1) .. " more")
 	end
 	return table.concat(parts, " · ")
 end
@@ -82,7 +82,7 @@ function M.frames_text(frames, opts)
 	local first = math.min(offset + 1, #frames)
 	local last = math.min(offset + max, #frames)
 	local lines = {
-		"栈 (共 " .. #frames .. " 帧" .. (last < #frames and ("，只列 " .. first .. "-" .. last) or "") .. "):",
+		"Stack (" .. #frames .. " frames" .. (last < #frames and (", showing " .. first .. "-" .. last) or "") .. "):",
 	}
 	for i = first, last do
 		local f = frames[i]
@@ -117,11 +117,11 @@ function M.vars_text(scope_name, vars, opts)
 	local first = math.min(offset + 1, #vars)
 	local last = math.min(offset + max, #vars)
 	local lines = {
-		(scope_name or "变量")
+		(scope_name or "Variables")
 			.. " ("
 			.. #vars
-			.. " 个"
-			.. (last < #vars and ("，只列 " .. first .. "-" .. last) or "")
+			.. " items"
+			.. (last < #vars and (", showing " .. first .. "-" .. last) or "")
 			.. "):",
 	}
 	for i = first, last do
@@ -129,7 +129,7 @@ function M.vars_text(scope_name, vars, opts)
 		local value = M.compact(v.value, opts.max_value or M.MAX_VALUE)
 		local ref = v.variables_reference or v.variablesReference
 		if ref and ref > 0 then
-			value = value .. "  {可展开 #" .. ref .. "}"
+			value = value .. "  {expandable #" .. ref .. "}"
 		end
 		table.insert(lines, "  " .. tostring(v.name) .. " = " .. value)
 	end
@@ -141,10 +141,10 @@ function M.breakpoints_text(list, opts)
 	opts = opts or {}
 	list = list or {}
 	if #list == 0 then
-		return "断点: 无"
+		return "Breakpoints: none"
 	end
 	local max = opts.max or 10
-	local lines = { "断点: " .. #list .. " 个" }
+	local lines = { "Breakpoints: " .. #list }
 	for i = 1, math.min(#list, max) do
 		local bp = list[i]
 		local p = bp.payload or {}
@@ -185,7 +185,7 @@ function M.breakpoints_text(list, opts)
 		)
 	end
 	if #list > max then
-		table.insert(lines, "  …还有 " .. (#list - max) .. " 个")
+		table.insert(lines, "  …and " .. (#list - max) .. " more")
 	end
 	return table.concat(lines, "\n")
 end
@@ -198,24 +198,24 @@ function M.watches_text(list, opts)
 		return nil -- 没有就不占行数
 	end
 	local max = opts.max or 10
-	local lines = { "监视: " .. #list .. " 条" }
+	local lines = { "Watches: " .. #list }
 	for i = 1, math.min(#list, max) do
 		local w = list[i]
 		local name = w.label or w.expression
 		local text
 		if w.enabled == false then
-			text = name .. " (已停用)"
+			text = name .. " (disabled)"
 		elseif w.error then
-			text = name .. " = <错误: " .. M.compact(w.error, 60) .. ">"
+			text = name .. " = <error: " .. M.compact(w.error, 60) .. ">"
 		elseif w.result then
 			text = name .. " = " .. M.compact(tostring(w.result.value), 60)
 		else
-			text = name .. " = <未求值>"
+			text = name .. " = <not evaluated>"
 		end
 		table.insert(lines, "  " .. text)
 	end
 	if #list > max then
-		table.insert(lines, "  …还有 " .. (#list - max) .. " 条")
+		table.insert(lines, "  …and " .. (#list - max) .. " more")
 	end
 	return table.concat(lines, "\n")
 end
@@ -235,7 +235,7 @@ function M.join(parts, opts)
 	for line in (text .. "\n"):gmatch("(.-)\n") do
 		n = n + 1
 		if n > max_lines then
-			table.insert(lines, "…（上下文已截断，需要更多请分页查询）")
+			table.insert(lines, "… (context truncated, query more pages if needed)")
 			break
 		end
 		table.insert(lines, line)
@@ -246,10 +246,10 @@ end
 --- 给模型的最后一行提示：读可以随便读，写只能走 intent。
 --- 提示模板：不是"自动干活"，而是把"该怎么问"写死，避免每次手搓 prompt。
 M.PROMPTS = {
-	explain_stop = "当前程序停在这里。请只用下面的现场信息回答：为什么停住、当前状态是否异常、下一步该看哪个变量或哪一行。不要猜没给出的值。\n\n",
-	summarize = "把下面的调试现场压缩成 5 行以内的结论：在哪里、为什么停、可疑点、建议的下一步。\n\n",
-	propose_breakpoints = "根据下面的代码位置与现有断点，给出最多 3 个值得加断点的位置，说明每个位置要回答什么问题。只给行号与理由。\n\n",
-	fix_hint = "下面是一次失败（错误消息 + 现场）。请给出最可能的原因和一条可验证的检查动作（例如求值哪个表达式）。\n\n",
+	explain_stop = "The program is stopped here. Using only the state below, answer: why it stopped, whether anything looks wrong, and which variable or line to look at next. Do not guess values that are not given.\n\n",
+	summarize = "Summarize the debug state below in at most 5 lines: where, why stopped, suspicious points, suggested next step.\n\n",
+	propose_breakpoints = "Given the code location and existing breakpoints below, suggest at most 3 places worth a breakpoint, and what question each would answer. Give only line numbers and reasons.\n\n",
+	fix_hint = "Below is a failure (error message + state). Give the most likely cause and one concrete check (e.g. which expression to evaluate).\n\n",
 }
 
 --- 取一个模板（未知名字返回 nil，不抛错）。
@@ -270,7 +270,7 @@ function M.render_prompt(name, context_text)
 end
 
 function M.hint()
-	return "（以上是只读投影。任何修改请走 tools 列表里的 intent；不要凭空构造状态。）"
+	return "(The above is a read-only projection. Use intents from the tools list for any change; do not invent state.)"
 end
 
 return M

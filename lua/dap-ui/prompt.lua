@@ -560,28 +560,28 @@ function M._open(opts)
 		map({ "n", "i" }, "<Tab>", function()
 			local next_i = (state and state.current or i) % #fields + 1
 			focus(next_i)
-		end, "dap-ui: 下一个字段")
+		end, "dap-ui: next field")
 		map({ "n", "i" }, "<S-Tab>", function()
 			local prev_i = ((state and state.current or i) - 2) % #fields + 1
 			focus(prev_i)
-		end, "dap-ui: 上一个字段")
+		end, "dap-ui: previous field")
 
 		-- 插入模式上下键翻历史（旧 popup 的行为）
 		map("i", "<Up>", function()
 			navigate_history(1)
-		end, "dap-ui: 上一条历史")
+		end, "dap-ui: previous history entry")
 		map("i", "<Down>", function()
 			navigate_history(-1)
-		end, "dap-ui: 下一条历史")
+		end, "dap-ui: next history entry")
 
 		map({ "n", "i" }, "<C-s>", function()
 			vim.cmd("stopinsert")
 			M.submit()
-		end, "dap-ui: 提交")
-		map("n", "<CR>", M.submit, "dap-ui: 提交")
-		map("n", "<Esc>", M.cancel, "dap-ui: 取消")
-		map("n", "q", M.cancel, "dap-ui: 取消")
-		map("n", "<Space>", M.toggle_current, "dap-ui: 切换勾选")
+		end, "dap-ui: submit")
+		map("n", "<CR>", M.submit, "dap-ui: submit")
+		map("n", "<Esc>", M.cancel, "dap-ui: cancel")
+		map("n", "q", M.cancel, "dap-ui: cancel")
+		map("n", "<Space>", M.toggle_current, "dap-ui: toggle checkbox")
 
 		vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
 			buffer = buf,

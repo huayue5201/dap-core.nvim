@@ -111,14 +111,14 @@ function M.edit(config, opts)
 	if #fields == 0 then
 		util.schedule(function()
 			vim.notify(
-				"dap-ui: 这个 adapter 没有字段契约，也没有可编辑的标量字段；直接改配置表更快",
+				"dap-ui: this adapter has no schema and no editable scalar fields; editing the config table directly is faster",
 				vim.log.levels.INFO
 			)
 		end)
 		return nil, { code = "no_fields", message = "nothing to edit" }
 	end
 	prompt.open({
-		title = opts.title or ("配置: " .. config.name),
+		title = opts.title or ("Config: " .. config.name),
 		fields = fields,
 		values = config,
 		on_submit = function(values)
@@ -138,7 +138,7 @@ function M.edit(config, opts)
 				M.run(merged.name)
 			end
 			util.schedule(function()
-				vim.notify("dap-ui: 已保存配置 " .. merged.name, vim.log.levels.INFO)
+				vim.notify("dap-ui: saved configuration " .. merged.name, vim.log.levels.INFO)
 			end)
 		end,
 	})
@@ -152,7 +152,7 @@ function M.pick(cb, opts)
 	if #list == 0 then
 		util.schedule(function()
 			vim.notify(
-				"dap-ui: 没有配置（先 setup{ configurations = ... } 或读 launch.json）",
+				"dap-ui: no configurations (call setup{ configurations = ... } or load launch.json)",
 				vim.log.levels.WARN
 			)
 		end)
@@ -164,7 +164,7 @@ function M.pick(cb, opts)
 	end
 	util.schedule(function()
 		vim.ui.select(names, {
-			prompt = opts.prompt or "启动配置",
+			prompt = opts.prompt or "Launch configuration",
 			kind = "dap-configuration",
 			format_item = function(item)
 				for _, c in ipairs(require("dap-core").snapshot().configurations or {}) do
@@ -278,7 +278,7 @@ function M.run_compound(name)
 		end
 		util.schedule(function()
 			vim.notify(
-				"dap-ui: compound " .. name .. " 部分启动失败: " .. table.concat(names, ", "),
+				"dap-ui: compound " .. name .. " partially failed: " .. table.concat(names, ", "),
 				vim.log.levels.WARN
 			)
 		end)
@@ -292,10 +292,7 @@ function M.pick_compound(opts)
 	local list = require("dap-core").compounds() or {}
 	if #list == 0 then
 		util.schedule(function()
-			vim.notify(
-				"dap-ui: 没有 compound（launch.json 的 compounds 会在加载时登记）",
-				vim.log.levels.WARN
-			)
+			vim.notify("dap-ui: no compounds (launch.json compounds are registered when loaded)", vim.log.levels.WARN)
 		end)
 		return
 	end
@@ -305,7 +302,7 @@ function M.pick_compound(opts)
 		by_name[compound.name] = compound
 	end
 	util.schedule(function()
-		vim.ui.select(names, { prompt = opts.prompt or "启动 compound", kind = "dap-compound" }, function(choice)
+		vim.ui.select(names, { prompt = opts.prompt or "Launch compound", kind = "dap-compound" }, function(choice)
 			if choice and by_name[choice] then
 				M.run_compound(choice)
 			end
@@ -374,7 +371,7 @@ function M.pick_and_edit(opts)
 	opts = opts or {}
 	M.pick(function(config)
 		M.edit(config, opts)
-	end, { prompt = "编辑配置" })
+	end, { prompt = "Edit configuration" })
 end
 
 return M
