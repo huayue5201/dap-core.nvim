@@ -415,9 +415,14 @@ function SpawnTcp:start()
 	self._out = out
 	self._err = errp
 	local buf = ""
+	local requested = false
 	local connect_timer = luv.new_timer()
 	self._connect_timer = connect_timer
 	local function connect_now()
+		if requested then
+			return
+		end
+		requested = true
 		connect_timer:stop()
 		self:_connect()
 	end
@@ -445,15 +450,21 @@ function SpawnTcp:start()
 
 	local function watch(pipe)
 		pipe:read_start(function(err, data)
-			if err or not data then
+			if err or not data or requested then
+				return
+			end
+			if not self.ready_pattern then
+				-- 没有就绪提示：看到第一行输出就开始连（比死等超时快）
+				connect_now()
 				return
 			end
 			buf = buf .. data
-			if self.ready_pattern and buf:find(self.ready_pattern, 1, true) and not self._ready then
+			if buf:find(self.ready_pattern, 1, true) then
 				connect_now()
-			elseif not self.ready_pattern then
-				-- 没有就绪提示：看到第一行输出就开始连（比死等超时快）
-				connect_now()
+			elseif #buf > 16384 then
+				-- 只需要匹配就绪提示，不让 adapter 的日志无限堆积
+				local keep = #self.ready_pattern + 32
+				buf = buf:sub(-math.min(#buf, keep))
 			end
 		end)
 	end

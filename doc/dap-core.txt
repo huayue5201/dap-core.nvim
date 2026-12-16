@@ -83,7 +83,10 @@ Adapter files can also be split into `dap/<name>.lua` and loaded explicitly:
 
 `setup()` options include `configurations`, `inputs`, `compounds`,
 `path_mappings`, `breakpoint_state` (enabled by default; `false` or
-`vim.g.dap_core_no_persist = 1` disables), `request_timeout`, `log`, `env`.
+`vim.g.dap_core_no_persist = 1` disables), `watch_state` (enabled by default;
+`false` or `vim.g.dap_core_no_persist = 1` disables; table accepts
+`dir/root/notify`), `watch_file` (single-file watch persistence, auto-load on
+setup and auto-save on changes), `request_timeout`, `log`, `env`.
 
 Queries: `threads`, `stack_trace`, `scopes`, `variables`, `evaluate`,
 `modules`, `loaded_sources`, `source`, `disassemble`, `read_memory`,

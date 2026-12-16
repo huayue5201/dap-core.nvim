@@ -155,6 +155,8 @@ end
 ---@param cb function?  cb(err, results)  results: id -> watch
 function Watch:refresh(session, opts, cb)
 	opts = opts or {}
+	self._refresh_gen = (self._refresh_gen or 0) + 1
+	local refresh_gen = self._refresh_gen
 	if not session or not session.stopped then
 		self:reset_results()
 		if cb then
@@ -163,9 +165,27 @@ function Watch:refresh(session, opts, cb)
 		return
 	end
 
+	local function same_value(w, err_msg, result)
+		if (w.error or nil) ~= err_msg then
+			return false
+		end
+		if result == nil then
+			return w.result == nil
+		end
+		if type(w.result) ~= "table" then
+			return false
+		end
+		return w.result.value == result.value
+			and w.result.type == result.type
+			and w.result.variables_reference == result.variables_reference
+	end
+
 	local function run(frame_id)
 		local results = {}
 		local function step(i)
+			if refresh_gen ~= self._refresh_gen then
+				return
+			end
 			if i > #self.items then
 				if cb then
 					cb(nil, results)
@@ -178,18 +198,22 @@ function Watch:refresh(session, opts, cb)
 				return
 			end
 			session:evaluate(w.expression, frame_id, "watch", function(lerr, body)
+				if refresh_gen ~= self._refresh_gen then
+					return
+				end
+				local err_msg, result
 				if lerr then
-					self:update(w.id, { error = lerr.message or tostring(lerr), result = nil })
+					err_msg = lerr.message or tostring(lerr)
 				else
 					local value = body and (body.result ~= nil and body.result or body.value)
-					self:update(w.id, {
-						error = nil,
-						result = {
-							value = tostring(value),
-							type = body and body.type,
-							variables_reference = body and (body.variablesReference or body.variables_reference),
-						},
-					})
+					result = {
+						value = tostring(value),
+						type = body and body.type,
+						variables_reference = body and (body.variablesReference or body.variables_reference),
+					}
+				end
+				if not same_value(w, err_msg, result) then
+					self:update(w.id, { error = err_msg, result = result })
 				end
 				results[w.id] = self:get(w.id)
 				step(i + 1)
@@ -212,6 +236,9 @@ function Watch:refresh(session, opts, cb)
 		return
 	end
 	session:stack_trace(thread_id, function(err, frames)
+		if refresh_gen ~= self._refresh_gen then
+			return
+		end
 		local frame_id = not err and frames and frames[1] and frames[1].id
 		if not frame_id then
 			self:reset_results()

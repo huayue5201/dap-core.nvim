@@ -21,6 +21,7 @@ local state = {
 	path = nil,
 	sink = nil,
 	ring = {},
+	ring_pos = 0,
 	seq = 0,
 }
 
@@ -38,9 +39,15 @@ end
 
 local function remember(line)
 	state.seq = state.seq + 1
-	table.insert(state.ring, line)
-	if #state.ring > MAX_RING then
-		table.remove(state.ring, 1)
+	local ring = state.ring
+	local total = #ring
+	if total < MAX_RING then
+		ring[total + 1] = line
+		state.ring_pos = total + 1
+	else
+		local pos = state.ring_pos % MAX_RING + 1
+		ring[pos] = line
+		state.ring_pos = pos
 	end
 	if state.sink then
 		pcall(state.sink, line)
@@ -99,21 +106,33 @@ end
 
 --- 最近 n 行（默认全部环内内容）
 function M.tail(n)
-	local total = #state.ring
+	local ring = state.ring
+	local total = #ring
+	if total == 0 then
+		return {}
+	end
 	if n == nil or n >= total then
 		n = total
 	end
 	local out = {}
-	for i = total - n + 1, total do
-		if i > 0 then
-			table.insert(out, state.ring[i])
+	if total < MAX_RING then
+		local start = total - n + 1
+		for i = start, total do
+			out[#out + 1] = ring[i]
 		end
+		return out
+	end
+	local oldest = state.ring_pos % total + 1
+	for k = 0, n - 1 do
+		local idx = (oldest - 1 + k) % total + 1
+		out[#out + 1] = ring[idx]
 	end
 	return out
 end
 
 function M.clear()
 	state.ring = {}
+	state.ring_pos = 0
 end
 
 --- 仅供测试

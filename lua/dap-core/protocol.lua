@@ -44,7 +44,11 @@ function M.new(opts)
 		on_request = opts.on_request,
 		decode = decode,
 		encode = encode,
-		_buf = "",
+		-- 未消费字节分片队列：避免每次 receive 都拼接整段 _buf 造成 O(n²) 拷贝
+		_chunks = {},
+		_chunk_head = 1,
+		_chunk_off = 1,
+		_chunks_len = 0,
 		_seq = 0,
 		_pending = {},
 		_closed = false,
@@ -121,29 +125,126 @@ local function parse_header(header)
 	return len
 end
 
+local function compact_chunks(self)
+	local chunks = self._chunks
+	local head = self._chunk_head
+	if head <= 1 then
+		return
+	end
+	if head <= #chunks and head <= 64 then
+		return
+	end
+	local out = {}
+	for i = head, #chunks do
+		out[#out + 1] = chunks[i]
+	end
+	self._chunks = out
+	self._chunk_head = 1
+end
+
+function Proto:_take(n)
+	if n == 0 then
+		return ""
+	end
+	local chunks = self._chunks
+	local head = self._chunk_head
+	local off = self._chunk_off
+	local parts = {}
+	local remaining = n
+	while remaining > 0 do
+		local s = chunks[head]
+		local avail = #s - off + 1
+		if avail <= remaining then
+			parts[#parts + 1] = s:sub(off)
+			head = head + 1
+			off = 1
+			remaining = remaining - avail
+		else
+			parts[#parts + 1] = s:sub(off, off + remaining - 1)
+			off = off + remaining
+			remaining = 0
+		end
+	end
+	self._chunk_head = head
+	self._chunk_off = off
+	self._chunks_len = self._chunks_len - n
+	compact_chunks(self)
+	if #parts == 1 then
+		return parts[1]
+	end
+	return table.concat(parts)
+end
+
+--- 只看不消费，找到完整 header 的结束位置与长度
+function Proto:_peek_header()
+	local chunks = self._chunks
+	local head = self._chunk_head
+	local off = self._chunk_off
+	local tail = ""
+	local header_acc = ""
+	local scanned = 0
+	for i = head, #chunks do
+		local s = chunks[i]
+		local start = (i == head) and off or 1
+		if start <= #s then
+			local p = s:find("\r\n\r\n", start, true)
+			if p then
+				local header_end = scanned + (p - start + 1)
+				local header = header_acc .. s:sub(start, p - 1)
+				return header_end, header
+			end
+			if #tail > 0 then
+				local first = s:sub(start, math.min(#s, start + 2))
+				local joint = tail .. first
+				local jp = joint:find("\r\n\r\n", 1, true)
+				if jp then
+					local header_end = scanned - #tail + jp
+					local header = header_acc:sub(1, #header_acc - #tail) .. joint:sub(1, jp - 1)
+					return header_end, header
+				end
+			end
+			local piece = s:sub(start)
+			header_acc = header_acc .. piece
+			local avail = #piece
+			scanned = scanned + avail
+			if avail >= 3 then
+				tail = piece:sub(-3)
+			else
+				tail = (tail .. piece):sub(-3)
+			end
+		end
+	end
+	return nil
+end
+
 --- 喂入原始字节；可处理任意分片
 function Proto:receive(chunk)
 	if self._closed then
 		return
 	end
-	self._buf = self._buf .. chunk
+	if chunk and #chunk > 0 then
+		self._chunks[#self._chunks + 1] = chunk
+		self._chunks_len = self._chunks_len + #chunk
+	end
 	while true do
-		local header_end = self._buf:find("\r\n\r\n", 1, true)
+		local header_end, header = self:_peek_header()
 		if not header_end then
 			return
 		end
-		local header = self._buf:sub(1, header_end - 1)
 		local len = parse_header(header)
 		if not len then
-			self._buf = ""
+			self._chunks = {}
+			self._chunk_head = 1
+			self._chunk_off = 1
+			self._chunks_len = 0
 			error(Err.new("protocol_error", "missing Content-Length header", { header = header }))
 		end
-		local body_start = header_end + 4
-		if #self._buf < body_start + len - 1 then
+		local header_bytes = header_end + 3
+		if self._chunks_len < header_bytes + len then
 			return -- 体还没收全
 		end
-		local body = self._buf:sub(body_start, body_start + len - 1)
-		self._buf = self._buf:sub(body_start + len)
+		self:_take(header_bytes)
+		local body = self:_take(len)
 
 		log.wire("←", body)
 		local ok, msg = pcall(self.decode, body)

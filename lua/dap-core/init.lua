@@ -185,6 +185,10 @@ function M.setup(opts)
 		if ok_bs and type(bs.detach) == "function" then
 			bs.detach()
 		end
+		local ok_ws, ws = pcall(require, "dap-ext.watch_state")
+		if ok_ws and type(ws.detach) == "function" then
+			ws.detach()
+		end
 	end
 	env_mod.configure(opts.env)
 	log.configure(opts.log)
@@ -475,6 +479,20 @@ function M.setup(opts)
 		if ok_bs and type(bs.setup) == "function" then
 			local bs_opts = type(opts.breakpoint_state) == "table" and opts.breakpoint_state or {}
 			bs.setup(bs_opts)
+		end
+	end
+
+	-- watch 默认也按项目持久化；显式 watch_file 则走单文件自动读写。
+	-- 关闭方式：core.setup({ watch_state = false }) 或 let g:dap_core_no_persist = 1。
+	if can_persist then
+		local ok_ws, ws = pcall(require, "dap-ext.watch_state")
+		if ok_ws and type(ws.setup) == "function" then
+			local ws_opts = type(opts.watch_state) == "table" and opts.watch_state or {}
+			if opts.watch_file then
+				ws.setup({ file = opts.watch_file, notify = ws_opts.notify })
+			elseif opts.watch_state ~= false and not persist_off then
+				ws.setup(ws_opts)
+			end
 		end
 	end
 
@@ -933,9 +951,14 @@ function M.load_watches(path)
 	end
 	local count = 0
 	for _, item in ipairs(watch_mod.load(decoded and decoded.watches)) do
-		local w = c.watches:add(item.expression, { label = item.label, force = true })
+		-- 同表达式合并到已有项（避免重复 load 产生重复行）。
+		local w = c.watches:find(item.expression) or c.watches:add(item.expression, { label = item.label })
 		if w then
+			w.label = item.label
 			w.enabled = item.enabled
+			if not w.enabled then
+				w.result, w.error = nil, nil
+			end
 			count = count + 1
 		end
 	end

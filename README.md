@@ -101,6 +101,8 @@ tests/                 单测（luajit）+ 集成（headless nvim + 真实 debug
 | `inputs` / `compounds` | launch.json 风格的 inputs / compounds |
 | `path_mappings` | 全局源码路径映射（remote ↔ local），也可按 adapter/配置传 |
 | `breakpoint_state` | 按项目持久化断点（默认开启；`false` 关闭，或传表自定义 `dir/root/notify`；`vim.g.dap_core_no_persist = 1` 也可关闭） |
+| `watch_state` | 按项目持久化 watches（默认开启；`false` 关闭，或传表自定义 `dir/root/notify`；`vim.g.dap_core_no_persist = 1` 也可关闭） |
+| `watch_file` | watches 单文件持久化路径（setup 时自动读取，变更自动写回；优先于按项目 `watch_state`） |
 | `request_timeout` | 请求超时毫秒（默认 30000；initialize/configurationDone/disconnect/terminate 有各自的默认超时） |
 | `log` | `{ level, wire, path }` 线日志（也可靠 `dap.log(opts)`） |
 | `env` | 覆盖注入环境（`notify`、`run_in_terminal`、`schedule` 等） |
