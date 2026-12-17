@@ -571,6 +571,30 @@ function Session:goto_request(args, cb)
 	}, cb)
 end
 
+--- 将 adapter 给出的 locationReference 解析成源码位置（supportsLocationsRequest）
+function Session:locations(args, cb)
+	if type(args) == "number" then
+		args = { location_reference = args }
+	end
+	args = args or {}
+	return self:request("locations", {
+		locationReference = args.location_reference or args.locationReference,
+	}, function(err, body)
+		if err or not body then
+			if cb then
+				cb(err, body)
+			end
+			return
+		end
+		if type(body.source) == "table" and not self:_pathmap():is_empty() then
+			self:_pathmap():source_to_local(body.source)
+		end
+		if cb then
+			cb(nil, body)
+		end
+	end)
+end
+
 --- 某行的可用断点位置（supportsBreakpointLocationsRequest）
 function Session:breakpoint_locations(args, cb)
 	return self:request("breakpointLocations", {
@@ -652,113 +676,179 @@ end
 
 -- ── 事件 ────────────────────────────────────────────────────────────────────
 
+local EVENT_HANDLERS = {}
+
+EVENT_HANDLERS.initialized = function(self)
+	if not self.state:is("initializing") then
+		return
+	end
+	self.state:to("configuring")
+	self:_run_configure_hooks(1)
+end
+
+EVENT_HANDLERS.stopped = function(self, body)
+	if self.state:is("running") or self.state:is("configuring") then
+		self.state:to("stopped", { reason = body.reason })
+	end
+	self.stopped = {
+		reason = body.reason,
+		description = body.description,
+		thread_id = body.threadId,
+		all_threads_stopped = body.allThreadsStopped,
+		hit_breakpoint_ids = body.hitBreakpointIds,
+	}
+	self:_emit("session.stopped", {
+		reason = body.reason,
+		description = body.description,
+		thread_id = body.threadId,
+		all_threads_stopped = body.allThreadsStopped,
+		hit_breakpoint_ids = body.hitBreakpointIds,
+	})
+end
+
+EVENT_HANDLERS.continued = function(self, body)
+	self.stopped = nil
+	if self.state:is("stopped") then
+		self.state:to("running", { reason = body.reason })
+	end
+	self:_emit("session.continued", { thread_id = body.threadId, all_threads = body.allThreadsContinued })
+end
+
+EVENT_HANDLERS.exited = function(self, body)
+	self.exited = true
+	self.exit_code = body.exitCode
+	self:_emit("session.exited", {
+		exit_code = body.exitCode,
+		-- 非 nil 表示是我们主动结束（stop/terminate/restart/disconnect），
+		-- adapter 杀进程常报 signal 9 / 非零退出码，UI 不应把它当异常提示。
+		stop_reason = self._stop_reason,
+	})
+end
+
+EVENT_HANDLERS.terminated = function(self, body)
+	self:_emit("session.terminated", { restart = body.restart })
+	if not self.state:is("terminated") then
+		self.state:to("terminating", { reason = "terminated" })
+		self.state:to("terminated")
+	end
+	-- 调试目标已经结束：有些 adapter（如 lldb-dap）发完 terminated 就一直挂着等
+	-- disconnect，不主动收尾的话会话会卡在 terminated 状态，snapshot 里越积越多。
+	if not body.restart then
+		-- 正在 restart 的话，这次关闭属于"同一会话换 adapter 进程"，
+		-- 不能标成 terminated：登记表和断点投递都要保留（restart 的 boot 会复用）
+		self:_shutdown(self._restarting and "restart" or "terminated")
+	end
+end
+
+EVENT_HANDLERS.breakpoint = function(self, body)
+	-- adapter 报的可能是远端路径；store 只认本地路径，所以在这里翻译一次
+	if type(body.breakpoint) == "table" and type(body.breakpoint.source) == "table" then
+		self:_pathmap():source_to_local(body.breakpoint.source)
+	end
+	self:_emit("session.breakpoint", {
+		reason = body.reason,
+		breakpoint = body.breakpoint,
+	})
+end
+
+EVENT_HANDLERS.capabilities = function(self, body)
+	self.caps:merge(body.capabilities)
+	self:_emit("session.capabilities", { capabilities = self.caps:raw() })
+end
+
+EVENT_HANDLERS.thread = function(self, body)
+	if body.reason == "started" then
+		self.threads_by_id[body.threadId] = { id = body.threadId, name = "Unknown" }
+	elseif body.reason == "exited" then
+		self.threads_by_id[body.threadId] = nil
+	end
+	self:_emit("session.thread", { reason = body.reason, thread_id = body.threadId })
+end
+
+EVENT_HANDLERS.output = function(self, body)
+	-- category 决定"这条输出该去哪"（stdout/stderr/telemetry/console），
+	-- core 只标注不筛选：UI 想分流就按 category 分桶
+	self:_emit("session.output", {
+		category = body.category or "console",
+		output = body.output,
+		group = body.group,
+		source = body.source,
+		line = body.line,
+	})
+end
+
+local function update_progress(self, body)
+	local id = body.progressId
+	if not id then
+		return nil
+	end
+	local entry = self.progress[id] or { progress_id = id }
+	entry.title = body.title or entry.title
+	entry.message = body.message or entry.message
+	entry.percentage = body.percentage or entry.percentage
+	self.progress[id] = entry
+	return entry
+end
+
+EVENT_HANDLERS.progressStart = function(self, body)
+	local entry = update_progress(self, body)
+	if entry then
+		self:_emit("session.progress", {
+			kind = "start",
+			progress_id = entry.progress_id,
+			title = entry.title,
+			message = entry.message,
+			percentage = entry.percentage,
+		})
+	end
+end
+
+EVENT_HANDLERS.progressUpdate = function(self, body)
+	local entry = update_progress(self, body)
+	if entry then
+		self:_emit("session.progress", {
+			kind = "update",
+			progress_id = entry.progress_id,
+			title = entry.title,
+			message = entry.message,
+			percentage = entry.percentage,
+		})
+	end
+end
+
+EVENT_HANDLERS.progressEnd = function(self, body)
+	local id = body.progressId
+	if not id then
+		return
+	end
+	local entry = self.progress[id]
+	self.progress[id] = nil
+	self:_emit("session.progress", {
+		kind = "end",
+		progress_id = id,
+		title = entry and entry.title or body.title,
+		message = entry and entry.message or body.message,
+		percentage = entry and entry.percentage or body.percentage,
+	})
+end
+
 function Session:_on_event(event, body)
+	body = body or {}
 	self:_emit("session.event", { event = event, body = body })
 	self:_emit("session.event." .. event, body)
-
-	if event == "initialized" then
-		if not self.state:is("initializing") then
-			return
-		end
-		self.state:to("configuring")
-		self:_run_configure_hooks(1)
-	elseif event == "stopped" then
-		if self.state:is("running") or self.state:is("configuring") then
-			self.state:to("stopped", { reason = body.reason })
-		end
-		self.stopped = {
-			reason = body.reason,
-			description = body.description,
-			thread_id = body.threadId,
-			all_threads_stopped = body.allThreadsStopped,
-			hit_breakpoint_ids = body.hitBreakpointIds,
-		}
-		self:_emit("session.stopped", {
-			reason = body.reason,
-			description = body.description,
-			thread_id = body.threadId,
-			all_threads_stopped = body.allThreadsStopped,
-			hit_breakpoint_ids = body.hitBreakpointIds,
-		})
-	elseif event == "continued" then
-		self.stopped = nil
-		if self.state:is("stopped") then
-			self.state:to("running", { reason = body.reason })
-		end
-		self:_emit("session.continued", { thread_id = body.threadId, all_threads = body.allThreadsContinued })
-	elseif event == "exited" then
-		self.exited = true
-		self.exit_code = body.exitCode
-		self:_emit("session.exited", {
-			exit_code = body.exitCode,
-			-- 非 nil 表示是我们主动结束（stop/terminate/restart/disconnect），
-			-- adapter 杀进程常报 signal 9 / 非零退出码，UI 不应把它当异常提示。
-			stop_reason = self._stop_reason,
-		})
-	elseif event == "terminated" then
-		self:_emit("session.terminated", { restart = body.restart })
-		if not self.state:is("terminated") then
-			self.state:to("terminating", { reason = "terminated" })
-			self.state:to("terminated")
-		end
-		-- 调试目标已经结束：有些 adapter（如 lldb-dap）发完 terminated 就一直挂着等
-		-- disconnect，不主动收尾的话会话会卡在 terminated 状态，snapshot 里越积越多。
-		if not body.restart then
-			-- 正在 restart 的话，这次关闭属于"同一会话换 adapter 进程"，
-			-- 不能标成 terminated：登记表和断点投递都要保留（restart 的 boot 会复用）
-			self:_shutdown(self._restarting and "restart" or "terminated")
-		end
-	elseif event == "breakpoint" then
-		-- adapter 报的可能是远端路径；store 只认本地路径，所以在这里翻译一次
-		if type(body.breakpoint) == "table" and type(body.breakpoint.source) == "table" then
-			self:_pathmap():source_to_local(body.breakpoint.source)
-		end
-		self:_emit("session.breakpoint", {
-			reason = body.reason,
-			breakpoint = body.breakpoint,
-		})
-	elseif event == "capabilities" then
-		self.caps:merge(body.capabilities)
-		self:_emit("session.capabilities", { capabilities = self.caps:raw() })
-	elseif event == "thread" then
-		if body.reason == "started" then
-			self.threads_by_id[body.threadId] = { id = body.threadId, name = "Unknown" }
-		elseif body.reason == "exited" then
-			self.threads_by_id[body.threadId] = nil
-		end
-		self:_emit("session.thread", { reason = body.reason, thread_id = body.threadId })
-	elseif event == "output" then
-		-- category 决定"这条输出该去哪"（stdout/stderr/telemetry/console），
-		-- core 只标注不筛选：UI 想分流就按 category 分桶
-		self:_emit("session.output", {
-			category = body.category or "console",
-			output = body.output,
-			group = body.group,
-			source = body.source,
-			line = body.line,
-		})
-	elseif event == "progress" then
-		local p = body.progress or {}
-		local id = p.progressId
-		if id then
-			if p.kind == "end" then
-				self.progress[id] = nil
-			else
-				local entry = self.progress[id] or { progress_id = id }
-				entry.title = p.title or entry.title
-				entry.message = p.message or entry.message
-				entry.percentage = p.percentage or entry.percentage
-				self.progress[id] = entry
-			end
-			self:_emit("session.progress", {
-				kind = p.kind,
-				progress_id = id,
-				title = p.title,
-				message = p.message,
-				percentage = p.percentage,
-			})
-		end
+	local handler = EVENT_HANDLERS[event]
+	if handler then
+		handler(self, body)
 	end
+end
+
+function M.handled_events()
+	local out = {}
+	for event in pairs(EVENT_HANDLERS) do
+		table.insert(out, event)
+	end
+	table.sort(out)
+	return out
 end
 
 function Session:_run_configure_hooks(index)

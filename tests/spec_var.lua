@@ -35,8 +35,7 @@ local function fake_session(opts)
 				return opts.caps_known ~= false
 			end,
 			supports = function(_, name)
-				local caps = opts.caps
-					or { set_variable = true, set_expression = true, step_back = true, reverse_continue = true }
+				local caps = opts.caps or { set_variable = true, set_expression = true, step_back = true }
 				return caps[name] == true
 			end,
 		},
@@ -284,7 +283,7 @@ describe("step kind 白名单与倒退", function()
 	end)
 
 	it("能力明确不支持时拦住，且带 capability 字段", function()
-		local s = session({ caps = { step_back = false, reverse_continue = false } })
+		local s = session({ caps = { step_back = false } })
 		local _, err = intent.apply({ session = s }, { type = "session.step", kind = "stepBack" })
 		assert(err ~= nil)
 		assert_eq("unsupported", err.code)

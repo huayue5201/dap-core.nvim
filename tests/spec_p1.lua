@@ -194,15 +194,11 @@ describe("output categorization and progress", function()
 	it("tracks progress start/update/end and clears on end", function()
 		local bus = Bus.new()
 		local s = Session.new({ bus = bus, env = env() })
-		s:_on_event("progress", {
-			progress = { progressId = "p1", kind = "start", title = "Indexing" },
-		})
-		s:_on_event("progress", {
-			progress = { progressId = "p1", kind = "report", message = "half", percentage = 50 },
-		})
+		s:_on_event("progressStart", { progressId = "p1", title = "Indexing" })
+		s:_on_event("progressUpdate", { progressId = "p1", message = "half", percentage = 50 })
 		assert_eq("Indexing", s.progress.p1.title)
 		assert_eq(50, s.progress.p1.percentage)
-		s:_on_event("progress", { progress = { progressId = "p1", kind = "end" } })
+		s:_on_event("progressEnd", { progressId = "p1" })
 		assert_eq(nil, s.progress.p1)
 	end)
 end)

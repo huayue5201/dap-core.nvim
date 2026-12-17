@@ -714,12 +714,12 @@ function M.snapshot()
 					scope = d.scope,
 					request = d.request,
 					capability = d.capability,
-					capability_raw = d.capability and (Caps.ALIAS[d.capability] or d.capability) or nil,
+					capability_raw = d.capability and Caps.field(d.capability) or nil,
 					modifiers = d.modifiers,
 					modifiers_raw = d.modifiers and (function()
 						local out = {}
 						for field, cap in pairs(d.modifiers) do
-							out[field] = Caps.ALIAS[cap] or cap
+							out[field] = Caps.field(cap)
 						end
 						return out
 					end)() or nil,
@@ -755,9 +755,7 @@ function M.register_breakpoint_kind(name, descriptor)
 end
 
 --- 异步只读查询。core 只做协议层封装，不做语义（不回跳转、不弹窗）。
---- name ∈ threads | stack_trace | scopes | variables | evaluate | source | modules |
----        loaded_sources | goto_targets | step_in_targets | completions | exception_info | disassemble |
----        read_memory | write_memory | goto | breakpoint_locations | configurations | request
+--- 查询名与 DAP 请求的对应关系在 dap_spec.lua；这里只放参数适配。
 local function pick_session(c, args)
 	if type(args) == "table" and args.session_id then
 		local s = c.sessions[args.session_id]
@@ -778,8 +776,114 @@ local function pick_session(c, args)
 	return c.session
 end
 
+local QUERY = {
+	configurations = function(c, _, _, cb)
+		local out = c.configs:list()
+		if cb then
+			cb(nil, out)
+		end
+		return out
+	end,
+	threads = function(_, s, _, cb)
+		return s:threads(cb)
+	end,
+	stack_trace = function(_, s, args, cb)
+		return s:stack_trace(args.thread_id, cb)
+	end,
+	scopes = function(_, s, args, cb)
+		return s:scopes(args.frame_id, cb)
+	end,
+	variables = function(_, s, args, cb)
+		-- 两种写法都收：UI 习惯 reference，DAP 原文是 variablesReference
+		local reference = args.reference or args.variablesReference
+		local opts
+		if args.start or args.count or args.filter then
+			opts = { start = args.start, count = args.count, filter = args.filter }
+		end
+		return s:variables(reference, opts, cb)
+	end,
+	set_variable = function(_, s, args, cb)
+		return s:set_variable(args, cb)
+	end,
+	set_expression = function(_, s, args, cb)
+		return s:set_expression(args, cb)
+	end,
+	source = function(_, s, args, cb)
+		return s:source(args, cb)
+	end,
+	modules = function(_, s, args, cb)
+		return s:modules({ start = args.start, count = args.count }, cb)
+	end,
+	loaded_sources = function(_, s, _, cb)
+		return s:loaded_sources(cb)
+	end,
+	goto_targets = function(_, s, args, cb)
+		return s:goto_targets(args, cb)
+	end,
+	completions = function(_, s, args, cb)
+		return s:completions(args, cb)
+	end,
+	step_in_targets = function(_, s, args, cb)
+		return s:step_in_targets(args.frame_id, cb)
+	end,
+	exception_info = function(_, s, args, cb)
+		return s:exception_info(args.thread_id, cb)
+	end,
+	disassemble = function(_, s, args, cb)
+		return s:disassemble(args, cb)
+	end,
+	read_memory = function(_, s, args, cb)
+		return s:read_memory(args, cb)
+	end,
+	write_memory = function(_, s, args, cb)
+		return s:write_memory(args, cb)
+	end,
+	["goto"] = function(_, s, args, cb)
+		return s:goto_request(args, cb)
+	end,
+	data_breakpoint_info = function(_, s, args, cb)
+		return s:data_breakpoint_info({
+			variables_reference = args.variables_reference or args.variablesReference,
+			name = args.name,
+			frame_id = args.frame_id or args.frameId,
+		}, cb)
+	end,
+	breakpoint_locations = function(_, s, args, cb)
+		return s:breakpoint_locations(args, cb)
+	end,
+	locations = function(_, s, args, cb)
+		return s:locations(args, cb)
+	end,
+	evaluate = function(_, s, args, cb)
+		return s:evaluate(args.expression, args.frame_id, args.context, cb)
+	end,
+	request = function(_, s, args, cb)
+		return s:request(args.command, args.arguments, cb)
+	end,
+}
+
+local QUERY_NAMES = (function()
+	local out = {}
+	for name in pairs(QUERY) do
+		table.insert(out, name)
+	end
+	table.sort(out)
+	return out
+end)()
+
+function M.queries()
+	return QUERY_NAMES
+end
+
 function M.query(name, args, cb)
 	local c = M._ensure()
+	local handler = QUERY[name]
+	if not handler then
+		return nil, Err.new("unknown_query", "unknown query: " .. tostring(name))
+	end
+	if name == "configurations" then
+		return handler(c, nil, {}, cb)
+	end
 	local s, perr = pick_session(c, args)
 	if not s then
 		if cb then
@@ -787,67 +891,13 @@ function M.query(name, args, cb)
 		end
 		return nil, perr
 	end
-	if name == "configurations" then
-		local out = M._ensure().configs:list()
-		if cb then
-			cb(nil, out)
-		end
-		return out
-	elseif name == "threads" then
-		return s:threads(cb)
-	elseif name == "stack_trace" then
-		return s:stack_trace(args.thread_id, cb)
-	elseif name == "scopes" then
-		return s:scopes(args.frame_id, cb)
-	elseif name == "variables" then
-		-- 两种写法都收：UI 习惯 reference，DAP 原文是 variablesReference
-		local reference = type(args) == "number" and args
-			or (type(args) == "table" and (args.reference or args.variablesReference))
-		local opts
-		if type(args) == "table" and (args.start or args.count or args.filter) then
-			opts = { start = args.start, count = args.count, filter = args.filter }
-		end
-		return s:variables(reference, opts, cb)
-	elseif name == "set_variable" then
-		return s:set_variable(args, cb)
-	elseif name == "set_expression" then
-		return s:set_expression(args, cb)
-	elseif name == "source" then
-		return s:source(args, cb)
-	elseif name == "modules" then
-		return s:modules({ start = args.start, count = args.count }, cb)
-	elseif name == "loaded_sources" then
-		return s:loaded_sources(cb)
-	elseif name == "goto_targets" then
-		return s:goto_targets(args, cb)
-	elseif name == "completions" then
-		return s:completions(args, cb)
-	elseif name == "step_in_targets" then
-		return s:step_in_targets(args.frame_id, cb)
-	elseif name == "exception_info" then
-		return s:exception_info(args.thread_id, cb)
-	elseif name == "disassemble" then
-		return s:disassemble(args, cb)
-	elseif name == "read_memory" then
-		return s:read_memory(args, cb)
-	elseif name == "write_memory" then
-		return s:write_memory(args, cb)
-	elseif name == "goto" then
-		return s:goto_request(args, cb)
-	elseif name == "data_breakpoint_info" then
-		return s:data_breakpoint_info({
-			variables_reference = args.variables_reference or args.variablesReference,
-			name = args.name,
-			frame_id = args.frame_id or args.frameId,
-		}, cb)
-	elseif name == "breakpoint_locations" then
-		return s:breakpoint_locations(args, cb)
-	elseif name == "evaluate" then
-		return s:evaluate(args.expression, args.frame_id, args.context, cb)
-	elseif name == "request" then
-		return s:request(args.command, args.arguments, cb)
+	local a = args
+	if type(a) == "number" and name == "variables" then
+		a = { reference = a }
+	elseif type(a) ~= "table" then
+		a = {}
 	end
-	return nil, Err.new("unknown_query", "unknown query: " .. tostring(name))
+	return handler(c, s, a, cb)
 end
 
 -- ── 便捷访问（只读；写操作一律走 apply）────────────────────────────────────

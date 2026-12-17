@@ -113,6 +113,7 @@ for _, spec in ipairs({
 	"spec_breakpoint",
 	"spec_compound",
 	"spec_config",
+	"spec_dap_spec",
 	"spec_distro",
 	"spec_env",
 	"spec_example_kind",

@@ -6,6 +6,7 @@
 -- 是否与别的类型合并成同一个请求（同 request + 同 scope 自动合组）。
 
 local Err = require("dap-core.error")
+local Caps = require("dap-core.capabilities")
 
 local M = {}
 
@@ -223,13 +224,13 @@ function Registry:missing_for(kind, payload, caps)
 	end
 	if caps and type(caps.known) == "function" and caps:known() == true then
 		if d.capability and not caps:supports(d.capability) then
-			out[#out + 1] = require("dap-core.capabilities").ALIAS[d.capability] or d.capability
+			out[#out + 1] = Caps.field(d.capability)
 		end
 		if d.modifiers and type(payload) == "table" then
 			for field, cap in pairs(d.modifiers) do
 				local v = payload[field]
 				if v ~= nil and v ~= "" and not caps:supports(cap) then
-					out[#out + 1] = require("dap-core.capabilities").ALIAS[cap] or cap
+					out[#out + 1] = Caps.field(cap)
 				end
 			end
 		end

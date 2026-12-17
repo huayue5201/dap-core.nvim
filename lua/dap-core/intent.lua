@@ -62,7 +62,7 @@ local STEP_KINDS = {
 
 local STEP_CAPABILITY = {
 	stepBack = "step_back",
-	reverseContinue = "reverse_continue",
+	reverseContinue = "step_back",
 }
 
 -- 参数契约也公开：UI/AI 的工具描述从这一份派生，不另立真相源
@@ -342,7 +342,7 @@ function M.apply(ctx, intent)
 		if cap and target.caps and target.caps:known() and not target.caps:supports(cap) then
 			return nil,
 				Err.new("unsupported", "adapter does not support this step kind", {
-					capability = Caps.ALIAS[cap] or cap,
+					capability = Caps.field(cap),
 					kind = intent.kind,
 				})
 		end
@@ -359,7 +359,7 @@ function M.apply(ctx, intent)
 		if target.caps and target.caps:known() and not target.caps:supports("data_breakpoints") then
 			return nil,
 				Err.new("unsupported", "adapter does not support data breakpoints", {
-					capability = "supportsDataBreakpoints",
+					capability = Caps.field("data_breakpoints"),
 				})
 		end
 		local done, err = false, nil
@@ -403,7 +403,7 @@ function M.apply(ctx, intent)
 		if caps and caps.known and caps:known() and not caps:supports("set_variable") then
 			return nil,
 				Err.new("unsupported", "adapter does not support setVariable", {
-					capability = "supportsSetVariable",
+					capability = Caps.field("set_variable"),
 				})
 		end
 		local rev, rerr = target:set_variable({
@@ -562,7 +562,7 @@ function M.apply(ctx, intent)
 		if caps and caps.known and caps:known() and not caps:supports("goto_targets") then
 			return nil,
 				Err.new("unsupported", "adapter does not support gotoTargets", {
-					capability = Caps.ALIAS.goto_targets or "supportsGotoTargetsRequest",
+					capability = Caps.field("goto_targets"),
 				})
 		end
 		-- 两步：先问 adapter 这一行能跳到哪儿（可能有多个目标，比如循环头/条件），

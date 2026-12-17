@@ -1,53 +1,17 @@
 -- dap-core/capabilities.lua
 -- DAP 能力协商的唯一入口。
--- 设计要点：
+-- 字段、别名和类型来自 dap_spec.lua；这里只负责协商状态与查询语义：
 --   * initialize 响应到达前，所有 supports() 都是 false（DAP 规范：缺省即不支持）；
---   * 支持别名（"function_breakpoints" → "supportsFunctionBreakpoints"），
---     让断点描述符只写短名字；
+--   * supports() 只回答布尔能力，数组/对象字段用 get()；
 --   * `capabilities` 事件可以增量更新（规范允许），此处做浅合并。
+
+local Spec = require("dap-core.dap_spec")
 
 local M = {}
 
-local ALIAS = {
-	configuration_done = "supportsConfigurationDoneRequest",
-	conditional_breakpoints = "supportsConditionalBreakpoints",
-	hit_conditional_breakpoints = "supportsHitConditionalBreakpoints",
-	log_points = "supportsLogPoints",
-	function_breakpoints = "supportsFunctionBreakpoints",
-	column_breakpoints = "supportsColumnBreakpoints",
-	data_breakpoints = "supportsDataBreakpoints",
-	instruction_breakpoints = "supportsInstructionBreakpoints",
-	breakpoint_locations = "supportsBreakpointLocationsRequest",
-	exception_filters = "exceptionBreakpointFilters",
-	exception_options = "supportsExceptionOptions",
-	exception_filter_options = "supportsExceptionFilterOptions",
-	terminate_request = "supportsTerminateRequest",
-	restart_request = "supportsRestartRequest",
-	set_variable = "supportsSetVariable",
-	set_expression = "supportsSetExpression",
-	completions = "supportsCompletionsRequest",
-	goto_targets = "supportsGotoTargetsRequest",
-	step_in_targets = "supportsStepInTargetsRequest",
-	modules = "supportsModulesRequest",
-	source_request = "supportsSourceRequest",
-	source_map = "supportsSourceMap",
-	disassemble = "supportsDisassembleRequest",
-	read_memory = "supportsReadMemoryRequest",
-	write_memory = "supportsWriteMemoryRequest",
-	exception_info = "supportsExceptionInfoRequest",
-	breakpoint_locations = "supportsBreakpointLocationsRequest",
-	evaluate_for_hovers = "supportsEvaluateForHovers",
-	stepping_granularity = "supportsSteppingGranularity",
-	delayed_stack_trace_loading = "supportsDelayedStackTraceLoading",
-	loaded_sources = "supportsLoadedSourcesRequest",
-	suspend_debuggee = "supportsSuspendDebuggee",
-	terminate_debuggee = "supportsTerminateDebuggee",
-	value_formatting = "supportsValueFormattingOptions",
-	step_back = "supportsStepBack",
-	reverse_continue = "supportsReverseContinue",
-}
-
-M.ALIAS = ALIAS
+function M.field(key)
+	return Spec.capability_field(key)
+end
 
 local Caps = {}
 Caps.__index = Caps
@@ -58,7 +22,7 @@ function M.new(raw)
 end
 
 function Caps:field(key)
-	return ALIAS[key] or key
+	return Spec.capability_field(key)
 end
 
 --- supports("function_breakpoints") 或 supports("supportsFunctionBreakpoints")
@@ -66,10 +30,15 @@ function Caps:supports(key)
 	if not self._known then
 		return false
 	end
-	return self._raw[self:field(key)] == true
+	local field = self:field(key)
+	local meta = Spec.capability(field)
+	if meta and meta.type ~= "boolean" then
+		return false
+	end
+	return self._raw[field] == true
 end
 
---- 取原始值（可能是 table / 数字），用于 exceptionBreakpointFilters 等
+--- 取原始值（可能是 table / 数组），用于 exceptionBreakpointFilters 等
 function Caps:get(key)
 	return self._raw[self:field(key)]
 end
