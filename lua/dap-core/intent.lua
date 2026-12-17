@@ -713,6 +713,11 @@ function M.apply(ctx, intent)
 		end
 		ctx.session = target
 		target.config_name = intent.name or (type(cfg) == "table" and cfg.name) or intent.adapter
+		-- 新启动前确保上一轮运行时命中状态已归零（只清该会话，避免影响并发会话）。
+		if ctx.breakpoints and ctx.breakpoints.store then
+			ctx.breakpoints.store:clear_last_hit(target.id)
+			ctx.breakpoints.store:clear_hits(target.id)
+		end
 		local ok, serr = target:start(spec)
 		if not ok then
 			return nil, serr

@@ -33,6 +33,8 @@ function M.new(opts)
 		_bus = opts.bus,
 		_by_id = {},
 		_by_kind = {}, -- kind -> { bp, ... } 有序
+		-- bp.id -> { session_id|'' -> 命中次数 }：按会话记账，停止/关闭时只清该会话
+		_hit_sessions = {},
 		_version = 0,
 		_seq = 0,
 	}, Store)
@@ -146,6 +148,13 @@ function Store:hit(adapter_ids, opts)
 			end
 		end
 		if found then
+			local key = opts.session_id or ""
+			local buckets = self._hit_sessions[found.id]
+			if not buckets then
+				buckets = {}
+				self._hit_sessions[found.id] = buckets
+			end
+			buckets[key] = (buckets[key] or 0) + 1
 			found.hit_count = (found.hit_count or 0) + 1
 			found.last_hit = {
 				adapter_id = id,
@@ -252,6 +261,32 @@ function Store:clear_last_hit(session_id)
 			for _, it in ipairs(bp.instances or {}) do
 				it.last_hit = nil
 			end
+			self:_bump(bp.kind, "breakpoint.runtime", bp)
+		end
+	end
+end
+
+--- 清掉命中次数：给定 session_id 只清该会话的记账，nil 清空全部。
+--- 继续运行/单步不清（同一会话内累计）；停止/关闭/新启动时清。
+function Store:clear_hits(session_id)
+	for _, bp in pairs(self._by_id) do
+		local buckets = self._hit_sessions[bp.id]
+		local changed = false
+		if session_id ~= nil then
+			local n = buckets and buckets[session_id]
+			if n then
+				buckets[session_id] = nil
+				bp.hit_count = math.max(0, (bp.hit_count or 0) - n)
+				changed = true
+			end
+		else
+			if (bp.hit_count or 0) > 0 or (buckets and next(buckets) ~= nil) then
+				changed = true
+			end
+			bp.hit_count = 0
+			self._hit_sessions[bp.id] = {}
+		end
+		if changed then
 			self:_bump(bp.kind, "breakpoint.runtime", bp)
 		end
 	end

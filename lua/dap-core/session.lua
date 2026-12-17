@@ -859,7 +859,7 @@ function Session:_on_reverse_request(req)
 
 	if req.command == "runInTerminal" and self.env.run_in_terminal then
 		local args = req.arguments or {}
-		local ok, err = pcall(self.env.run_in_terminal, {
+		local ok, res = pcall(self.env.run_in_terminal, {
 			kind = args.kind,
 			cwd = args.cwd,
 			args = args.args,
@@ -871,7 +871,15 @@ function Session:_on_reverse_request(req)
 			end)
 		end)
 		if not ok then
-			self:_emit("session.error", { stage = "run_in_terminal", err = err })
+			self:_emit("session.error", { stage = "run_in_terminal", err = res })
+			respond(false)
+		elseif res == false then
+			-- 实现方明确表示没能启动进程：必须立刻回失败，否则 adapter 会一直等它的
+			-- runInTerminal 响应超时（codelldb 默认 10s，表现为启动极慢）。
+			self:_emit("session.error", {
+				stage = "run_in_terminal",
+				err = "run_in_terminal failed: " .. tostring(args.args and args.args[1] or "<empty>"),
+			})
 			respond(false)
 		end
 		return
@@ -884,7 +892,7 @@ end
 
 -- ── 关闭 ────────────────────────────────────────────────────────────────────
 
-function Session:_shutdown(reason)
+function Session:_shutdown(reason, opts)
 	if self._closed then
 		return
 	end
@@ -893,7 +901,11 @@ function Session:_shutdown(reason)
 		self.protocol:close(reason)
 	end
 	if self.transport then
-		self.transport:close()
+		if opts and opts.force and type(self.transport.force_close) == "function" then
+			self.transport:force_close()
+		else
+			self.transport:close()
+		end
 	end
 	if not self.state:is("detached") then
 		if self.state:is("terminated") then
@@ -916,12 +928,22 @@ function Session:_shutdown(reason)
 	end
 end
 
+--- 立即强制关闭会话（不做 DAP 往返）。用于 nvim 退出 / 插件重建等不能等待的场景：
+--- 关闭协议后强制杀死 adapter 进程组，避免留下孤儿进程。
+---@param reason string?
+function Session:abort(reason)
+	self._stop_reason = reason or "aborted"
+	self:_shutdown(reason or "aborted", { force = true })
+end
+
 --- 主动停止：先尝试 DAP disconnect/terminate（让 adapter 有机会清理），再关闭传输。
 ---@param reason string? "terminate"|"disconnect"|"restart"|...
 ---@param opts { terminate_debuggee:boolean?, restart:boolean?, on_closed:fun()? }?
 function Session:stop(reason, opts)
 	opts = opts or {}
 	self._stop_reason = reason or "client_disconnect"
+	-- 用户已表达停止意图：UI/运行时状态立即清，不等 adapter 往返或 2 秒超时。
+	self:_emit("session.stopping", { reason = reason or "client_disconnect" })
 	if opts.on_closed then
 		self:once_closed(opts.on_closed)
 	end
@@ -1002,6 +1024,7 @@ function Session:restart(opts, cb)
 	local arguments = opts.arguments or prev.arguments
 	-- 1) 原地重启：debuggee 不换进程，断点在 adapter 侧保留。
 	if opts.mode ~= "full" and self:is_active() and self.caps:supports("restart_request") then
+		self:_emit("session.stopping", { reason = "restart" })
 		return self:request("restart", arguments, function(err, body)
 			if not err then
 				self.state:to("running")

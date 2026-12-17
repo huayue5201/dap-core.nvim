@@ -165,6 +165,48 @@ function M.reconfigure(opts)
 	return ctx
 end
 
+--- 立即终止所有登记中的会话（强制关闭 adapter 进程组），不做 DAP 往返。
+--- 主要给 VimLeavePre 和插件重建使用；普通停止请用 M.stop / apply({type="session.stop"})。
+---@param reason string?
+function M.shutdown(reason)
+	if not ctx then
+		return
+	end
+	local list = {}
+	for _, s in pairs(ctx.sessions or {}) do
+		list[#list + 1] = s
+	end
+	if ctx.session and not ctx.session._closed then
+		list[#list + 1] = ctx.session
+	end
+	local seen = {}
+	for _, s in ipairs(list) do
+		if not seen[s] and not s._closed then
+			seen[s] = true
+			pcall(function()
+				s:abort(reason or "shutdown")
+			end)
+		end
+	end
+end
+
+--- 安装 VimLeavePre 兜底：退出 nvim 时强制回收仍在运行的 adapter 进程组。
+local function install_exit_cleanup()
+	if not (vim and vim.api and vim.api.nvim_create_autocmd and vim.api.nvim_create_augroup) then
+		return
+	end
+	local ok, group = pcall(vim.api.nvim_create_augroup, "dap-core-cleanup", { clear = true })
+	if not ok then
+		return
+	end
+	pcall(vim.api.nvim_create_autocmd, "VimLeavePre", {
+		group = group,
+		callback = function()
+			M.shutdown("vim_exit")
+		end,
+	})
+end
+
 function M.setup(opts)
 	opts = opts or {}
 	-- 声明式入口：setup({ adapters = {...}, configurations = { ft = {...} } })
@@ -181,6 +223,14 @@ function M.setup(opts)
 	end
 	-- 重建 store 之前先摘掉旧的断点持久化监听（不保存：旧 store 可能已被替换，保存会把磁盘文件写空）。
 	if ctx ~= nil then
+		-- 旧 ctx 里的活动会话/adapters 也必须收尾，否则重复 setup 会漏掉孤儿进程。
+		for _, s in pairs(ctx.sessions or {}) do
+			if s and not s._closed then
+				pcall(function()
+					s:abort("core_setup")
+				end)
+			end
+		end
 		local ok_bs, bs = pcall(require, "dap-ext.breakpoint_state")
 		if ok_bs and type(bs.detach) == "function" then
 			bs.detach()
@@ -302,6 +352,8 @@ function M.setup(opts)
 		opts = opts,
 	}
 
+	install_exit_cleanup()
+
 	-- 变量替换上下文是懒求值的：${file} 跟着当前 buffer 走，不能缓存。
 	ctx.config_context = function()
 		local env = env_mod.get()
@@ -352,7 +404,13 @@ function M.setup(opts)
 			end)
 		end
 	end)
-	for _, ev in ipairs({ "session.continued", "session.exited", "session.terminated" }) do
+	for _, ev in ipairs({
+		"session.continued",
+		"session.exited",
+		"session.terminated",
+		"session.closed",
+		"session.stopping",
+	}) do
 		bus:on(ev, function()
 			ctx.watches:reset_results()
 		end)
@@ -385,10 +443,25 @@ function M.setup(opts)
 			end
 		end
 	end)
-	for _, ev in ipairs({ "session.continued", "session.exited", "session.terminated" }) do
+	for _, ev in ipairs({
+		"session.continued",
+		"session.exited",
+		"session.terminated",
+		"session.closed",
+		"session.stopping",
+	}) do
 		bus:on(ev, function(p)
 			if ctx.breakpoints and ctx.breakpoints.store then
 				ctx.breakpoints.store:clear_last_hit(p and p.session_id)
+			end
+		end)
+	end
+	-- 命中次数是会话内统计：同一会话 continue/step 保留，停止/结束/关闭即清。
+	-- session.stopping 让"点停止"立刻归零，不用等 adapter 回复或 2 秒兜底。
+	for _, ev in ipairs({ "session.exited", "session.terminated", "session.closed", "session.stopping" }) do
+		bus:on(ev, function(p)
+			if ctx.breakpoints and ctx.breakpoints.store then
+				ctx.breakpoints.store:clear_hits(p and p.session_id)
 			end
 		end)
 	end
@@ -417,7 +490,7 @@ function M.setup(opts)
 		clear_temporary_breakpoints(true)
 	end)
 	-- 没停住就结束（程序跑完了/被终止）：一次性断点同样要回收，否则它会留到下一次会话
-	for _, ev in ipairs({ "session.terminated", "session.exited" }) do
+	for _, ev in ipairs({ "session.terminated", "session.exited", "session.closed", "session.stopping" }) do
 		bus:on(ev, function()
 			clear_temporary_breakpoints(false)
 		end)

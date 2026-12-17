@@ -241,6 +241,17 @@ describe("session.stop", function()
 		assert_eq("terminate", s.protocol:last().command)
 	end)
 
+	it("emits session.stopping immediately before waiting for the adapter", function()
+		local s = make_session()
+		local stopping = 0
+		s.bus:on("session.stopping", function(p)
+			assert_eq(s.id, p.session_id)
+			stopping = stopping + 1
+		end)
+		s:stop("terminate")
+		assert_eq(1, stopping)
+	end)
+
 	it("falls back to disconnect with terminateDebuggee", function()
 		local s = make_session()
 		local closed = 0
