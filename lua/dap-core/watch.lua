@@ -178,6 +178,8 @@ function Watch:refresh(session, opts, cb)
 		return w.result.value == result.value
 			and w.result.type == result.type
 			and w.result.variables_reference == result.variables_reference
+			and w.result.value_location_reference == result.value_location_reference
+			and w.result.declaration_location_reference == result.declaration_location_reference
 	end
 
 	local function run(frame_id)
@@ -210,6 +212,10 @@ function Watch:refresh(session, opts, cb)
 						value = tostring(value),
 						type = body and body.type,
 						variables_reference = body and (body.variablesReference or body.variables_reference),
+						value_location_reference = body
+							and (body.valueLocationReference or body.value_location_reference),
+						declaration_location_reference = body
+							and (body.declarationLocationReference or body.declaration_location_reference),
 					}
 				end
 				if not same_value(w, err_msg, result) then

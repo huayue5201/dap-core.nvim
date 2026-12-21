@@ -407,6 +407,78 @@ describe("session.restart", function()
 	end)
 end)
 
+describe("session exceptionInfo capture", function()
+	it("auto queries exceptionInfo on exception stop and attaches it to stopped snapshot", function()
+		local s = make_session()
+		s.caps:merge({ supportsExceptionInfoRequest = true })
+		local events = {}
+		s.bus:on("session.exception", function(p)
+			table.insert(events, p)
+		end)
+
+		s:_on_event("stopped", { reason = "exception", threadId = 7 })
+		local r = s.protocol:last()
+		assert_eq("exceptionInfo", r.command)
+		assert_eq(7, r.args.threadId)
+		assert_eq("stopped", s:phase())
+
+		local body = { exceptionId = "ValueError", description = "kaboom" }
+		s.protocol:answer(r.seq, body)
+		assert_eq(1, #events)
+		assert_eq("ValueError", events[1].exception.exceptionId)
+		assert_eq(7, events[1].thread_id)
+		assert_eq(body, s.stopped.exception)
+	end)
+
+	it("also captures exception info for raise stops", function()
+		local s = make_session()
+		s.caps:merge({ supportsExceptionInfoRequest = true })
+		s:_on_event("stopped", { reason = "raise", threadId = 3 })
+		assert_eq("exceptionInfo", s.protocol:last().command)
+	end)
+
+	it("skips exceptionInfo when the adapter does not support it", function()
+		local s = make_session()
+		local before = #s.protocol.requests
+		s:_on_event("stopped", { reason = "exception", threadId = 7 })
+		assert_eq(before, #s.protocol.requests)
+	end)
+
+	it("drops an exceptionInfo response after the session resumes", function()
+		local s = make_session()
+		s.caps:merge({ supportsExceptionInfoRequest = true })
+		local events = {}
+		s.bus:on("session.exception", function(p)
+			table.insert(events, p)
+		end)
+		s:_on_event("stopped", { reason = "exception", threadId = 7 })
+		local r = s.protocol:last()
+		local old_stopped = s.stopped
+		s:_on_event("continued", { threadId = 7 })
+		s.protocol:answer(r.seq, { description = "late" })
+		assert_eq(0, #events)
+		assert_eq(nil, s.stopped)
+		assert_eq(nil, old_stopped.exception)
+	end)
+
+	it("emits the adapter error and records it when exceptionInfo fails", function()
+		local s = make_session()
+		s.caps:merge({ supportsExceptionInfoRequest = true })
+		local events = {}
+		s.bus:on("session.exception", function(p)
+			table.insert(events, p)
+		end)
+		s:_on_event("stopped", { reason = "exception", threadId = 7 })
+		local seq = s.protocol:last().seq
+		local cb = s.protocol._pending[seq]
+		s.protocol._pending[seq] = nil
+		cb(Err.new("request_failed", "nope"), nil)
+		assert_eq(1, #events)
+		assert_eq("request_failed", events[1].error.code)
+		assert_eq("request_failed", s.stopped.exception_error.code)
+	end)
+end)
+
 describe("session.once_closed", function()
 	it("runs immediately when the session is already closed", function()
 		local s = make_session()

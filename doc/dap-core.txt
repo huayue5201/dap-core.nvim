@@ -87,6 +87,8 @@ Adapter files can also be split into `dap/<name>.lua` and loaded explicitly:
 `false` or `vim.g.dap_core_no_persist = 1` disables; table accepts
 `dir/root/notify`), `watch_file` (single-file watch persistence, auto-load on
 setup and auto-save on changes), `request_timeout`, `log`, `env`.
+Log level/enabled/wire chosen via `:DapCoreUI log-level` persist to
+`stdpath("state")/dap-core/log.json`; explicit `setup({ log = ... })` wins.
 
 Queries: `threads`, `stack_trace`, `scopes`, `variables`, `evaluate`,
 `modules`, `loaded_sources`, `source`, `disassemble`, `read_memory`,
@@ -120,6 +122,9 @@ Intents (plain tables passed to `dap.apply`):
 Events: `session.*`, `session.event.<name>` (custom adapter events),
 `breakpoint.*`, `watch.*`, `config.*`, `variable.changed`,
 `core.reconfigured`. Handlers are always invoked via `vim.schedule`.
+On exception/raise stops with `supportsExceptionInfoRequest`, core queries
+`exceptionInfo` automatically, stores it on `stopped.exception` (or
+`stopped.exception_error`) and emits `session.exception {thread_id, ...}`.
 
 ==============================================================================
 5. BREAKPOINT KINDS                                          *dap-core-kinds*
@@ -130,8 +135,10 @@ Built-in kinds: `source`, `column`, `function`, `data`, `instruction`,
 `scope`, `request`, `order`, `persist`, `required`, `from_anchor`,
 `encode`, `decode`, `available`, `modifiers`, `payload`, `batch`.
 
-Breakpoints persist per project by default (files under
-`stdpath("state")/dap-core/breakpoints`, only descriptor `persist` fields).
+Breakpoints persist per source file by default (shards under
+`stdpath("state")/dap-core/breakpoints/files/`, plus `workspace/` for kinds
+without a source; restored regardless of launch cwd, legacy per-cwd files are
+auto-migrated; only descriptor `persist` fields).
 See `examples/assert-kind/` for a complete custom kind.
 
 ==============================================================================
@@ -150,6 +157,11 @@ Environment helpers: `dap-ext.launchjson` (jsonc parser, load/discover),
 `dap-ext.projects` (remember last config per root), `dap-ext.from_package`
 (descriptors from VS Code package.json), `dap-ext.js_debug` (private JS
 protocol requests), `dap-ext.adapters_dir` (`dap/*.lua` loader).
+
+Interactive configuration helpers: `require("dap-core.attach")` provides
+`pid(label?)`, `port(label?, default?)` and `host(label?, default?)` for
+expression-like configuration fields; invalid or cancelled input raises an
+English error before an adapter is started.
 
 ==============================================================================
 7. LAUNCH.JSON AND INPUTS                             *dap-core-launchjson*

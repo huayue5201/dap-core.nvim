@@ -686,17 +686,43 @@ EVENT_HANDLERS.initialized = function(self)
 	self:_run_configure_hooks(1)
 end
 
+local function is_exception_reason(reason)
+	return reason == "exception" or reason == "raise"
+end
+
+--- 异常停住后自动查询 exceptionInfo，并挂到当前 stopped 快照上。
+--- 用 _gen 和 stopped 对象双重校验：继续运行/重启后迟到的响应必须丢弃。
+function Session:_capture_exception_info(stopped)
+	if self.stopped ~= stopped or not stopped.thread_id or not self.caps:supports("exception_info") then
+		return
+	end
+	local gen = self._gen
+	self:exception_info(stopped.thread_id, function(err, body)
+		if gen ~= self._gen or self.stopped ~= stopped then
+			return
+		end
+		if err then
+			stopped.exception_error = err
+			self:_emit("session.exception", { thread_id = stopped.thread_id, error = err })
+			return
+		end
+		stopped.exception = body
+		self:_emit("session.exception", { thread_id = stopped.thread_id, exception = body })
+	end)
+end
+
 EVENT_HANDLERS.stopped = function(self, body)
 	if self.state:is("running") or self.state:is("configuring") then
 		self.state:to("stopped", { reason = body.reason })
 	end
-	self.stopped = {
+	local stopped = {
 		reason = body.reason,
 		description = body.description,
 		thread_id = body.threadId,
 		all_threads_stopped = body.allThreadsStopped,
 		hit_breakpoint_ids = body.hitBreakpointIds,
 	}
+	self.stopped = stopped
 	self:_emit("session.stopped", {
 		reason = body.reason,
 		description = body.description,
@@ -704,6 +730,9 @@ EVENT_HANDLERS.stopped = function(self, body)
 		all_threads_stopped = body.allThreadsStopped,
 		hit_breakpoint_ids = body.hitBreakpointIds,
 	})
+	if is_exception_reason(body.reason) then
+		self:_capture_exception_info(stopped)
+	end
 end
 
 EVENT_HANDLERS.continued = function(self, body)

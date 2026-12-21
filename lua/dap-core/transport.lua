@@ -20,6 +20,115 @@ local function get_uv()
 	return uv
 end
 
+local function close_stream(stream)
+	if stream and not stream:is_closing() then
+		pcall(function()
+			stream:close()
+		end)
+	end
+end
+
+local function close_handle(handle)
+	if handle and not handle:is_closing() then
+		pcall(function()
+			handle:close()
+		end)
+	end
+end
+
+local function stop_timer(timer)
+	if timer and not timer:is_closing() then
+		pcall(function()
+			timer:stop()
+			timer:close()
+		end)
+	end
+end
+
+local function handle_pid(handle)
+	if not handle or handle:is_closing() then
+		return nil
+	end
+	local ok, pid = pcall(function()
+		return handle:get_pid()
+	end)
+	if ok and tonumber(pid) then
+		return tonumber(pid)
+	end
+	return nil
+end
+
+--- 向 adapter 及其子进程发信号。
+--- 进程以 detached 方式 spawn（自己是进程组组长），所以优先用 -pid
+--- 杀掉整个进程组；这样 adapter 派生的 codelldb-launch / debugpy launcher /
+--- debuggee 不会在 adapter 退出后变成孤儿继续占 CPU。
+local function signal_process(handle, signal)
+	if not handle then
+		return false
+	end
+	local luv = get_uv()
+	local pid = handle_pid(handle)
+	if pid and luv.kill then
+		local ok, res = pcall(luv.kill, -pid, signal)
+		if ok and res then
+			return true
+		end
+	end
+	if not handle:is_closing() then
+		local ok = pcall(function()
+			handle:kill(signal)
+		end)
+		return ok
+	end
+	return false
+end
+
+local function cancel_kill_timer(self)
+	stop_timer(self._kill_timer)
+	self._kill_timer = nil
+end
+
+local function schedule_kill_timer(self, on_timeout)
+	if self._kill_timer then
+		return
+	end
+	local luv = get_uv()
+	local timer = luv.new_timer()
+	self._kill_timer = timer
+	timer:start(500, 0, function()
+		if self._kill_timer == timer then
+			self._kill_timer = nil
+		end
+		stop_timer(timer)
+		on_timeout()
+	end)
+end
+
+local function terminate_adapter(self)
+	if self._terminating or self._exited then
+		return
+	end
+	self._terminating = true
+	signal_process(self._handle, "sigterm")
+	schedule_kill_timer(self, function()
+		if self._exited then
+			return
+		end
+		signal_process(self._handle, "sigkill")
+		self._exited = true
+		-- 不在这里 close handle：留给退出回调回收子进程，提前 close 可能留下 zombie
+	end)
+end
+
+local function force_kill_adapter(self)
+	self._terminating = true
+	cancel_kill_timer(self)
+	if not self._exited then
+		signal_process(self._handle, "sigkill")
+		self._exited = true
+	end
+end
+
 local Transport = {}
 Transport.__index = Transport
 
@@ -128,31 +237,49 @@ function Stdio:start()
 			args = self.args,
 			cwd = self.cwd,
 			env = env,
+			-- 独立进程组：close/退出时可以连同 adapter 派生的子进程一起回收
+			detached = true,
 			stdio = { stdin, stdout, stderr },
 		}, function(code)
-			self._closed = true
-			if self._stdin and not self._stdin:is_closing() then
-				self._stdin:close()
+			self._exited = true
+			self._terminating = true
+			cancel_kill_timer(self)
+			close_stream(self._stdin)
+			close_stream(self._stdout)
+			close_stream(self._stderr)
+			close_handle(handle)
+			if not self._closed then
+				self._closed = true
+				self.on_exit(code)
 			end
-			self.on_exit(code)
 		end)
 	end)
 
 	if not ok or not handle then
 		self._closed = true
+		close_stream(stdin)
+		close_stream(stdout)
+		close_stream(stderr)
 		self.on_error(Err.new("spawn_failed", "failed to spawn " .. tostring(self.cmd), { err = tostring(err) }))
 		return nil, err
 	end
 	if handle == 0 or handle == nil then
 		self._closed = true
+		close_stream(stdin)
+		close_stream(stdout)
+		close_stream(stderr)
 		self.on_error(Err.new("spawn_failed", "spawn returned no handle: " .. tostring(self.cmd)))
 		return nil
 	end
 	self._handle = handle
+	self._stdout = stdout
+	self._stderr = stderr
 
 	stdout:read_start(function(read_err, data)
 		if read_err then
-			self.on_error(Err.new("read_failed", tostring(read_err)))
+			if not self._closed then
+				self.on_error(Err.new("read_failed", tostring(read_err)))
+			end
 			return
 		end
 		if data then
@@ -161,7 +288,9 @@ function Stdio:start()
 	end)
 	stderr:read_start(function(read_err, data)
 		if read_err then
-			self.on_error(Err.new("read_failed", tostring(read_err)))
+			if not self._closed then
+				self.on_error(Err.new("read_failed", tostring(read_err)))
+			end
 			return
 		end
 		if data then
@@ -180,13 +309,26 @@ function Stdio:write(bytes)
 end
 
 function Stdio:close()
-	if self._stdin and not self._stdin:is_closing() then
-		self._stdin:close()
-	end
-	if self._handle and not self._handle:is_closing() then
-		self._handle:close()
-	end
 	self._closed = true
+	close_stream(self._stdin)
+	if self._exited then
+		close_stream(self._stdout)
+		close_stream(self._stderr)
+		close_handle(self._handle)
+		return
+	end
+	terminate_adapter(self)
+	close_stream(self._stdout)
+	close_stream(self._stderr)
+end
+
+function Stdio:force_close()
+	self._closed = true
+	cancel_kill_timer(self)
+	close_stream(self._stdin)
+	close_stream(self._stdout)
+	close_stream(self._stderr)
+	force_kill_adapter(self)
 end
 
 -- ── tcp：连接一个已经在监听端口的 adapter（attach 模式）──────────────────────
@@ -431,20 +573,32 @@ function SpawnTcp:start()
 		connect_now()
 	end)
 
-	self._handle = luv.spawn(self.cmd, {
+	local handle, spawn_err = luv.spawn(self.cmd, {
 		args = args,
 		cwd = self.cwd,
 		env = self.env,
+		-- 独立进程组：退出时连同 adapter 派生的子进程一起清理
+		detached = true,
 		stdio = { nil, out, errp },
 	}, function(code)
+		self._exited = true
+		self._terminating = true
+		cancel_kill_timer(self)
+		close_stream(self._out)
+		close_stream(self._err)
+		close_handle(handle)
 		if not self._closed then
 			self._closed = true
 			self.on_exit(code or 0)
 		end
 	end)
+	self._handle = handle
 	if not self._handle then
 		self._closed = true
-		self.on_error(Err.new("spawn_failed", "cannot spawn adapter", { command = self.cmd }))
+		stop_timer(connect_timer)
+		close_stream(out)
+		close_stream(errp)
+		self.on_error(Err.new("spawn_failed", "cannot spawn adapter", { command = self.cmd, err = tostring(spawn_err) }))
 		return self
 	end
 
@@ -474,25 +628,30 @@ function SpawnTcp:start()
 end
 
 function SpawnTcp:close()
-	if self._connect_timer and not self._connect_timer:is_closing() then
-		self._connect_timer:stop()
-		self._connect_timer:close()
-	end
-	if self._pipe and not self._pipe:is_closing() then
-		self._pipe:close()
-	end
-	if self._out and not self._out:is_closing() then
-		self._out:close()
-	end
-	if self._err and not self._err:is_closing() then
-		self._err:close()
-	end
-	if self._handle and not self._handle:is_closing() then
-		self._handle:kill("sigterm")
-		self._handle:close()
-	end
 	self._closed = true
 	self._ready = false
+	stop_timer(self._connect_timer)
+	self._connect_timer = nil
+	close_stream(self._pipe)
+	close_stream(self._out)
+	close_stream(self._err)
+	if self._exited then
+		close_handle(self._handle)
+		return
+	end
+	terminate_adapter(self)
+end
+
+function SpawnTcp:force_close()
+	self._closed = true
+	self._ready = false
+	stop_timer(self._connect_timer)
+	self._connect_timer = nil
+	cancel_kill_timer(self)
+	close_stream(self._pipe)
+	close_stream(self._out)
+	close_stream(self._err)
+	force_kill_adapter(self)
 end
 
 function Tcp:write(bytes)

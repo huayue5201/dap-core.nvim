@@ -22,6 +22,7 @@ local function fake_session(opts)
 		stopped = opts.stopped == nil and { thread_id = 1, reason = "breakpoint" } or opts.stopped,
 		calls = {},
 		threads_by_id = { [1] = { id = 1, name = "MainThread" } },
+		extra = opts.extra or {},
 	}
 	function s:phase()
 		return self.stopped and "stopped" or "running"
@@ -36,7 +37,14 @@ local function fake_session(opts)
 		if opts.fail and opts.fail[expression] then
 			cb({ message = opts.fail[expression] }, nil)
 		else
-			cb(nil, { result = opts.values and opts.values[expression] or ("<" .. expression .. ">"), type = "int" })
+			local body = {
+				result = opts.values and opts.values[expression] or ("<" .. expression .. ">"),
+				type = "int",
+			}
+			for k, v in pairs(self.extra or {}) do
+				body[k] = v
+			end
+			cb(nil, body)
 		end
 	end
 	function s:continue(thread_id)
@@ -129,6 +137,29 @@ describe("watch 求值", function()
 		assert_eq(7, s.calls[2].frame_id)
 		assert_eq("watch", s.calls[2].context)
 		assert_eq(updated(), 2)
+	end)
+
+	it("求值结果保留 locationReference，并在 resume/reset 后随结果清掉", function()
+		local w = Watch.new()
+		local a = assert(w:add("x"))
+		local s = fake_session({
+			values = { x = "1" },
+			extra = { valueLocationReference = 12, declarationLocationReference = 34 },
+		})
+		w:refresh(s, {}, function() end)
+		local result = w:get(a.id).result
+		assert_eq(12, result.value_location_reference)
+		assert_eq(34, result.declaration_location_reference)
+		-- 只换 locationReference 也要触发更新，避免留下过期引用
+		local w2 = Watch.new()
+		local a2 = assert(w2:add("x"))
+		local s2 = fake_session({ values = { x = "1" }, extra = { valueLocationReference = 1 } })
+		w2:refresh(s2, {}, function() end)
+		s2.extra.valueLocationReference = 2
+		w2:refresh(s2, {}, function() end)
+		assert_eq(2, w2:get(a2.id).result.value_location_reference)
+		w2:reset_results()
+		assert_eq(nil, w2:get(a2.id).result)
 	end)
 
 	it("求值失败写成 error，不炸整个流程", function()

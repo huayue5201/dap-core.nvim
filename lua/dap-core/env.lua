@@ -104,11 +104,15 @@ local function default_env()
 					env_list[#env_list + 1] = k .. "=" .. tostring(v)
 				end
 			end
+			local cwd = spec.cwd
+			if cwd == "" then
+				cwd = nil
+			end
 			local handle, pid
 			local ok = pcall(function()
 				handle, pid = luv.spawn(cmd, {
 					args = args,
-					cwd = spec.cwd,
+					cwd = cwd,
 					env = env_list,
 					stdio = { nil, nil, nil },
 				}, function()

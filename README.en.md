@@ -48,7 +48,7 @@ UI / AI / CLI  ──apply(intent)──▶  dap-core  ──whole-group replace
 
 ```
 lua/dap-core/          Kernel: state machine, sessions, breakpoint framework, capabilities, config, persistence, health
-lua/dap-ext/           Optional: adapters_dir loader, launch.json (jsonc), schema, project memory, per-project breakpoints, JS private protocol helper
+lua/dap-ext/           Optional: adapters_dir loader, launch.json (jsonc), schema, project memory, per-source-file breakpoints, JS private protocol helper
 lua/dap-ai/            Optional: projects snapshot/events into compact text and tool schemas (no network calls)
 examples/assert-kind/  Third-party breakpoint kind example (zero core changes)
 examples/adapters/     Example adapter descriptors
@@ -100,7 +100,7 @@ Common `dap.setup(opts)` fields:
 | `configurations` | Extra array of configurations (merged with `dap.configurations`) |
 | `inputs` / `compounds` | launch.json-style inputs / compounds |
 | `path_mappings` | Global source path mappings (remote ↔ local); can also be set per adapter/configuration |
-| `breakpoint_state` | Per-project breakpoint persistence (enabled by default; `false` disables, or pass `{dir, root, notify}`; `vim.g.dap_core_no_persist = 1` also disables) |
+| `breakpoint_state` | Per-source-file sharded breakpoint persistence (enabled by default; independent of launch cwd, legacy per-cwd files auto-migrated; `false` disables, or pass `{dir, root, notify}` where `root` scopes the workspace shard for breakpoints without a source; `vim.g.dap_core_no_persist = 1` also disables) |
 | `request_timeout` | Request timeout in ms (default 30000; initialize/configurationDone/disconnect/terminate have their own defaults) |
 | `log` | `{ level, wire, path }` wire logging (or call `dap.log(opts)`) |
 | `env` | Override injected environment (`notify`, `run_in_terminal`, `schedule`, ...) |
@@ -228,7 +228,7 @@ require("dap-core").register_breakpoint_kind("assert", {
 })
 ```
 
-See `examples/assert-kind/` for a full example. Breakpoint persistence saves each descriptor's `persist` whitelisted fields plus a source anchor (line text and neighboring lines) so breakpoints relocate correctly after code edits/insertions; they are restored per project on restart (restored location breakpoints start as `pending`, then sync to the adapter). `hit_count` is updated from `hitBreakpointIds`.
+See `examples/assert-kind/` for a full example. Breakpoint persistence saves each descriptor's `persist` whitelisted fields plus a source anchor (line text and neighboring lines) so breakpoints relocate correctly after code edits/insertions; they are restored per source file path on restart (independent of launch cwd; legacy per-cwd files are auto-migrated) (restored location breakpoints start as `pending`, then sync to the adapter). `hit_count` is updated from `hitBreakpointIds`.
 
 Snapshots also carry runtime-only fields: `instances` (locations resolved by the adapter; multiple for same-name function breakpoints) and `last_hit` (adapter id and top-frame location of the current stop, cleared on continue). These are never persisted.
 

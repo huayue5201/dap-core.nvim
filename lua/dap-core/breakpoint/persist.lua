@@ -102,31 +102,59 @@ local function ensure_parent(path)
 	end
 end
 
+local tmp_seq = 0
+
+--- 原子写：先写同目录临时文件再 rename，避免多个 Neovim 实例同时写时读到半截 JSON。
 ---@return boolean ok, table? err
-function M.write(path, store, registry)
-	local text, err = json.encode(M.dump(store, registry))
+function M.write_data(path, data)
+	local text, err = json.encode(data)
 	if not text then
 		return false, err
 	end
 	ensure_parent(path)
-	local f, oerr = io.open(path, "w")
+	tmp_seq = tmp_seq + 1
+	local tmp = string.format("%s.tmp.%d.%d", path, os.time(), tmp_seq)
+	local f, oerr = io.open(tmp, "w")
 	if not f then
 		return false, Err.new("persist_failed", "cannot write " .. tostring(path), { error = oerr })
 	end
-	f:write(text)
+	local ok_write, werr = f:write(text)
 	f:close()
+	if not ok_write then
+		pcall(os.remove, tmp)
+		return false, Err.new("persist_failed", "cannot write " .. tostring(path), { error = werr })
+	end
+	local ok_rename, rerr = os.rename(tmp, path)
+	if not ok_rename then
+		pcall(os.remove, tmp)
+		return false, Err.new("persist_failed", "cannot replace " .. tostring(path), { error = rerr })
+	end
 	return true
 end
 
----@return integer count, table? err  （文件不存在不算错误）
-function M.read(path, store, registry)
+--- 读取原始持久化数据（不写入 store）。文件不存在或损坏返回 nil。
+function M.read_data(path)
 	local f = io.open(path, "r")
 	if not f then
-		return 0
+		return nil
 	end
 	local text = f:read("*a")
 	f:close()
 	local data, err = json.decode(text)
+	if not data then
+		return nil, err
+	end
+	return data
+end
+
+---@return boolean ok, table? err
+function M.write(path, store, registry)
+	return M.write_data(path, M.dump(store, registry))
+end
+
+---@return integer count, table? err  （文件不存在不算错误）
+function M.read(path, store, registry)
+	local data, err = M.read_data(path)
 	if not data then
 		return 0, err
 	end

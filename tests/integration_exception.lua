@@ -50,6 +50,10 @@ check(r ~= nil, "exception breakpoint recorded before initialize", rerr and rerr
 
 local stopped = {}
 local done = false
+local exception_event = nil
+core.on("session.exception", function(p)
+	exception_event = p
+end)
 core.on("session.stopped", function(e)
 	table.insert(stopped, e.reason)
 	if #stopped == 1 then
@@ -105,6 +109,21 @@ local ok, msg = pcall(vim.wait, 20000, function()
 end, 50)
 check(ok and done, "reached exception stop and paged variables", msg)
 check(stopped[1] == "exception" or stopped[1] == "raise", "stopped for exception", stopped[1])
+
+vim.wait(3000, function()
+	local s = core.snapshot().sessions[1]
+	return exception_event ~= nil or (s and s.stopped and s.stopped.exception ~= nil)
+end, 50)
+check(exception_event ~= nil, "exceptionInfo arrived automatically", exception_event)
+local exception_body = exception_event and exception_event.exception or nil
+check(exception_body ~= nil, "exceptionInfo event carries body", exception_event)
+check(
+	exception_body ~= nil and (exception_body.description ~= nil or exception_body.exceptionId ~= nil),
+	"exceptionInfo has description/exceptionId",
+	exception_body
+)
+local stopped_snap = core.snapshot().sessions[1] and core.snapshot().sessions[1].stopped or nil
+check(stopped_snap and stopped_snap.exception ~= nil, "exceptionInfo attached to stopped snapshot")
 
 -- stdout 分类：脚本里 print("caught", e) 会以 category=stdout 到达
 pcall(vim.wait, 2000, function()

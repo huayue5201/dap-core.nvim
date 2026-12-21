@@ -48,7 +48,7 @@ UI / AI / 命令行  ──apply(intent)──▶  dap-core  ──整表替换�
 
 ```
 lua/dap-core/          内核：状态机、会话、断点框架、能力、配置、持久化、健康检查
-lua/dap-ext/           可选扩展：adapters_dir 加载器、launch.json (jsonc)、schema、项目记忆、断点按项目落盘、JS 私有协议补丁
+lua/dap-ext/           可选扩展：adapters_dir 加载器、launch.json (jsonc)、schema、项目记忆、断点按源文件落盘、JS 私有协议补丁
 lua/dap-ai/            可选：把 snapshot/事件投影成紧凑文本与工具描述（不发起任何网络请求）
 examples/assert-kind/  第三方断点类型示例（零改动 core）
 examples/adapters/     适配器描述符示例
@@ -100,7 +100,7 @@ tests/                 单测（luajit）+ 集成（headless nvim + 真实 debug
 | `configurations` | 额外配置数组（与 `dap.configurations` 合并） |
 | `inputs` / `compounds` | launch.json 风格的 inputs / compounds |
 | `path_mappings` | 全局源码路径映射（remote ↔ local），也可按 adapter/配置传 |
-| `breakpoint_state` | 按项目持久化断点（默认开启；`false` 关闭，或传表自定义 `dir/root/notify`；`vim.g.dap_core_no_persist = 1` 也可关闭） |
+| `breakpoint_state` | 按源文件路径分片持久化断点（默认开启；不依赖启动 cwd，旧版按 cwd 文件自动迁移；`false` 关闭，或传表自定义 `dir/root/notify`，`root` 用于无 source 断点的 workspace 分片；`vim.g.dap_core_no_persist = 1` 也可关闭） |
 | `watch_state` | 按项目持久化 watches（默认开启；`false` 关闭，或传表自定义 `dir/root/notify`；`vim.g.dap_core_no_persist = 1` 也可关闭） |
 | `watch_file` | watches 单文件持久化路径（setup 时自动读取，变更自动写回；优先于按项目 `watch_state`） |
 | `request_timeout` | 请求超时毫秒（默认 30000；initialize/configurationDone/disconnect/terminate 有各自的默认超时） |
@@ -141,6 +141,8 @@ dap.configurations.cpp = {
 变量替换支持 `${workspaceFolder}`、`${file}`、`${relativeFile}`、`${fileBasename}`、`${fileBasenameNoExtension}`、`${fileDirname}`、`${fileExtname}`、`${env:NAME}`、`${input:ID}`。`${command:...}` 不支持（报 `unsupported_variable`）。
 
 配置校验：注册了 `schema` 的适配器会先套默认值再校验必填/类型/枚举，失败返回 `invalid_config`（带 `problems`）。`dap.schema_for(type, request)` / `dap.config_fields(...)` 可供 UI 生成表单。
+
+配置字段写成函数时可用 `require("dap-core.attach")` 的交互输入辅助：`pid(label?)`、`port(label?, default?)`、`host(label?, default?)`；取消或非法输入会抛出英文错误，避免带着空 PID/端口去连接 adapter。
 
 `examples/adapters/` 里有一组完整描述符（debugpy / delve / codelldb / lldb / netcoredbg / jdtls / js）可直接参考或复制进你的配置目录，例如：
 
@@ -195,7 +197,7 @@ require("dap-ext.adapters_dir").load()   -- 扫描 runtimepath 的 dap/*.lua
 
 `dap.on(event, fn)`（事件经 `vim.schedule` 派发，不会在 socket fast event 里直接运行）：
 
-- 会话：`session.launching`、`session.started`、`session.running`、`session.stopped {stop}`、`session.continued`、`session.exited {exit_code}`、`session.terminated {restart}`、`session.closed {reason}`、`session.error {stage, err}`、`session.state`、`session.thread`
+- 会话：`session.launching`、`session.started`、`session.running`、`session.stopped {stop}`、`session.exception {thread_id, exception|error}`、`session.continued`、`session.exited {exit_code}`、`session.terminated {restart}`、`session.closed {reason}`、`session.error {stage, err}`、`session.state`、`session.thread`（异常类断点停住且适配器支持 `exceptionInfo` 时自动查询并发出 `session.exception`，结果同时挂在 `stopped.exception` / `stopped.exception_error`）
 - 调试器事件：`session.event {event, body}` 与 `session.event.<event>`（例如自定义事件 `probe-rs-rtt-data`）
 - 断点：`breakpoint.added/removed/updated/toggled`、`breakpoint.hit`、`sync.sent/done/failed/flushed`
 - 监视：`watch.added/removed/updated/cleared`
@@ -231,7 +233,7 @@ require("dap-core").register_breakpoint_kind("assert", {
 })
 ```
 
-完整示例见 `examples/assert-kind/`。断点持久化会自动保存各描述符 `persist` 白名单字段，并附加源码锚点（所在行文本与前后行）以在代码修改/插删行后重新定位到正确行；重启 Neovim 后按项目恢复，位置型断点恢复后为 `pending`，会话启动后同步给 adapter。命中次数 `hit_count` 由 `hitBreakpointIds` 回写。
+完整示例见 `examples/assert-kind/`。断点持久化会自动保存各描述符 `persist` 白名单字段，并附加源码锚点（所在行文本与前后行）以在代码修改/插删行后重新定位到正确行；重启 Neovim 后按源文件路径恢复（不依赖启动 cwd，旧版按 cwd 的断点文件自动迁移），位置型断点恢复后为 `pending`，会话启动后同步给 adapter。命中次数 `hit_count` 由 `hitBreakpointIds` 回写。
 
 断点快照里还会带有运行期字段：`instances`（adapter 解析出的位置，函数断点同名多位置时可有多个）、`last_hit`（本次停住命中的 adapter id 与栈顶位置，继续运行后清除）；这些字段不落盘。
 
@@ -284,6 +286,9 @@ ai.call("session.step", { kind = "stepOver" })       -- 校验后转成 intent
 require("dap-core.log").configure({ level = "debug", wire = true, path = nil })
 local log = require("dap-core").log()
 log.tail(50)   -- 最近 50 条
+-- 持久化偏好：
+-- :DapCoreUI log-level debug/off 会写入 stdpath("state")/dap-core/log.json；
+-- 下次 dap.setup() 未显式传 log 参数时自动恢复；显式 setup({ log = ... }) 优先。
 ```
 
 `:checkhealth dap-core` 检查适配器数量、传输方式、以及常见调试器可执行文件（python3/debugpy/node/go/dlv/rustc 等）。日志里 `→`/`←` 是 DAP 线报文（`wire=true` 时）。

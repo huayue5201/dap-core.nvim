@@ -61,7 +61,79 @@ local function remember(line)
 	end
 end
 
----@param opts { enabled:boolean?, level:string?, wire:boolean?, path:string?, sink:fun(line:string)? }
+local function default_file()
+	if vim and vim.g and vim.g.dap_core_log_file then
+		return vim.g.dap_core_log_file
+	end
+	if vim and vim.fn and vim.fn.stdpath then
+		local dir = vim.fn.stdpath("state") or vim.fn.stdpath("cache")
+		return dir .. "/dap-core/log.json"
+	end
+	return nil
+end
+
+local function normalize(data)
+	if type(data) ~= "table" then
+		return nil
+	end
+	local level = LEVELS[data.level] and data.level or "info"
+	return {
+		enabled = data.enabled == true,
+		level = level,
+		wire = data.wire == true or level == "debug",
+	}
+end
+
+--- 读取持久化的日志配置；没有文件或无效时返回 nil。
+function M.load_persisted(file)
+	file = file or default_file()
+	if not file then
+		return nil
+	end
+	local f = io.open(file, "r")
+	if not f then
+		return nil
+	end
+	local text = f:read("*a")
+	f:close()
+	if not text or text == "" then
+		return nil
+	end
+	local ok, decoded = pcall(function()
+		return require("dap-core.json").decode(text)
+	end)
+	if not ok then
+		return nil
+	end
+	return normalize(decoded)
+end
+
+--- 持久化日志配置；失败静默返回 false。
+function M.save_persisted(data, file)
+	local norm = normalize(data)
+	file = file or default_file()
+	if not norm or not file then
+		return false
+	end
+	if vim and vim.fn and vim.fn.mkdir and vim.fn.fnamemodify then
+		pcall(vim.fn.mkdir, vim.fn.fnamemodify(file, ":h"), "p")
+	end
+	local ok, text = pcall(function()
+		return require("dap-core.json").encode(norm)
+	end)
+	if not ok or type(text) ~= "string" then
+		return false
+	end
+	local f = io.open(file, "w")
+	if not f then
+		return false
+	end
+	f:write(text)
+	f:close()
+	return true
+end
+
+---@param opts { enabled:boolean?, level:string?, wire:boolean?, path:string?, sink:fun(line:string)?, persist:boolean?, file:string? }
 function M.configure(opts)
 	if opts == nil then
 		state.enabled = false
@@ -73,6 +145,9 @@ function M.configure(opts)
 	state.wire = opts.wire == true or state.level == "debug"
 	state.path = opts.path
 	state.sink = opts.sink
+	if opts.persist then
+		M.save_persisted({ enabled = state.enabled, level = state.level, wire = state.wire }, opts.file)
+	end
 end
 
 function M.enabled()

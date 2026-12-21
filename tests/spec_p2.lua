@@ -123,6 +123,35 @@ describe("P2 queries", function()
 		assert_eq("0x1000", s.requests[1].args.memoryReference)
 	end)
 
+	it("locations resolves locationReference to source/line/column", function()
+		local got
+		local s = mk(function()
+			return { source = { path = "/a.rs" }, line = 10, column = 3 }
+		end)
+		s:locations({ location_reference = 42 }, function(_, body)
+			got = body
+		end)
+		assert_eq("locations", s.requests[1].command)
+		assert_eq(42, s.requests[1].args.locationReference)
+		assert_eq("/a.rs", got.source.path)
+		assert_eq(10, got.line)
+		assert_eq(3, got.column)
+	end)
+
+	it("locations accepts a bare reference number", function()
+		local s = mk(function()
+			return { source = { path = "/a.rs" }, line = 1, column = 1 }
+		end)
+		s:locations(7, function() end)
+		assert_eq(7, s.requests[1].args.locationReference)
+	end)
+
+	it("capabilities aliases supportsLocationsRequest", function()
+		local Caps = require("dap-core.capabilities")
+		assert_true(Caps.new({ supportsLocationsRequest = true }):supports("locations"))
+		assert_false(Caps.new({}):supports("locations"))
+	end)
+
 	it("breakpoint_locations unwraps breakpoints", function()
 		local got
 		local s = mk(function()

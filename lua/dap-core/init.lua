@@ -241,7 +241,16 @@ function M.setup(opts)
 		end
 	end
 	env_mod.configure(opts.env)
-	log.configure(opts.log)
+	if opts.log ~= nil then
+		log.configure(opts.log)
+	else
+		local saved = log.load_persisted()
+		if saved then
+			log.configure(saved)
+		else
+			log.configure(nil)
+		end
+	end
 	local bus = Bus.new()
 	local configs = Config.store({ configurations = opts.configurations, inputs = opts.inputs })
 	local bps = breakpoint_mod.new({ bus = bus, env = env_mod.get() })
@@ -1220,6 +1229,7 @@ function M.log(opts)
 		tail = log.tail,
 		clear = log.clear,
 		enabled = log.enabled,
+		level = log.level,
 	}
 end
 
