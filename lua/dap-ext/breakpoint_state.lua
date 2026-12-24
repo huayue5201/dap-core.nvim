@@ -5,7 +5,10 @@
 -- 只存用户意图（core 的 persist 白名单），不存 verified 状态/adapter id/命中次数。
 -- 源文件断点：<dir>/files/<sha256(canonical_source)>.json
 -- 无源断点：  <dir>/workspace/<sha256(canonical_root)>.json
--- 旧版按 cwd 的 <root-hash>.json 会在 setup 时迁移。
+-- 每个分片带 roots 元数据（所属项目根集合）；加载时只启用当前活动 root（当前 workspace、
+-- 已打开 buffer 的项目根、活跃会话 cwd）相关的分片。失活分片只从内存 store 移除，
+-- 不删除磁盘文件。
+-- 旧版按 cwd 的 <root-hash>.json 会在切到对应 root 时迁移。
 local M = {}
 
 local VERSION = 1
@@ -20,6 +23,13 @@ local state = {
 	augroup = nil,
 	-- shard path -> { [item_key] = item }，最近一次从磁盘读入或写入的内容
 	baseline = {},
+	-- 当前已加载进 store 的分片：path -> { ids = { bp_id, ... }, roots = {...} }
+	loaded = {},
+	-- 当前活动范围（canonical root/source）
+	active_roots = {},
+	active_sources = {},
+	-- session_id -> { canonical_root, ... }
+	session_roots = {},
 }
 
 local function default_dir()
@@ -161,6 +171,221 @@ function M.legacy_file_for(root, dir)
 	return dir .. "/" .. hash .. safe .. ".json"
 end
 
+local function dirname(path)
+	if type(path) ~= "string" or path == "" then
+		return "/"
+	end
+	local parent = path:match("^(.*)/[^/]+$")
+	if not parent or parent == "" then
+		return "/"
+	end
+	return parent
+end
+
+local function path_exists(path)
+	local uv = vim and (vim.uv or vim.loop)
+	if uv and uv.fs_stat then
+		return uv.fs_stat(path) ~= nil
+	end
+	local f = io.open(path, "r")
+	if f then
+		f:close()
+		return true
+	end
+	return false
+end
+
+local function is_dir(path)
+	local uv = vim and (vim.uv or vim.loop)
+	if uv and uv.fs_stat then
+		local st = uv.fs_stat(path)
+		return st ~= nil and st.type == "directory"
+	end
+	return false
+end
+
+local PROJECT_MARKERS = {
+	".git",
+	".hg",
+	".svn",
+	"package.json",
+	"Cargo.toml",
+	"pyproject.toml",
+	"setup.py",
+	"setup.cfg",
+	"go.mod",
+	"deno.json",
+	"deno.jsonc",
+	"pom.xml",
+	"build.gradle",
+	"build.gradle.kts",
+	"Gemfile",
+	"composer.json",
+	"mix.exs",
+	"Makefile",
+}
+
+local function home_dir()
+	local uv = vim and (vim.uv or vim.loop)
+	if uv and uv.os_homedir then
+		local ok, h = pcall(uv.os_homedir)
+		if ok and type(h) == "string" and h ~= "" then
+			return M.canonical_source(h) or h
+		end
+	end
+	if vim and vim.env and vim.env.HOME then
+		return M.canonical_source(vim.env.HOME) or vim.env.HOME
+	end
+	return nil
+end
+
+local function is_broad_root(root)
+	if type(root) ~= "string" or root == "" then
+		return true
+	end
+	local canon = M.canonical_source(root) or root
+	if canon == "/" then
+		return true
+	end
+	local home = home_dir()
+	return home ~= nil and canon == home
+end
+
+local function path_under(path, root)
+	if type(path) ~= "string" or type(root) ~= "string" or path == "" or root == "" then
+		return false
+	end
+	local p = M.canonical_source(path) or path
+	local r = M.canonical_source(root) or root
+	if p == r then
+		return true
+	end
+	if r == "/" then
+		return p:sub(1, 1) == "/"
+	end
+	return p:sub(1, #r + 1) == r .. "/"
+end
+
+--- 从源文件路径推断项目根：向上找工程标记；找不到时退回当前/活动 root 中最近的祖先，
+--- 再退回文件所在目录。虚拟源（marimo:// 等）没有文件系统根。
+function M.project_root_for(path)
+	local canon = M.canonical_source(path)
+	if not canon or is_virtual(canon) then
+		return nil
+	end
+	local cur = canon
+	if not is_dir(cur) then
+		cur = dirname(cur)
+	end
+	while cur and cur ~= "" do
+		for _, marker in ipairs(PROJECT_MARKERS) do
+			if path_exists(cur .. "/" .. marker) then
+				return cur
+			end
+		end
+		local parent = dirname(cur)
+		if parent == cur then
+			break
+		end
+		cur = parent
+	end
+	local best = nil
+	local function consider(r)
+		if type(r) ~= "string" or r == "" then
+			return
+		end
+		local c = M.canonical_source(r) or r
+		if is_broad_root(c) then
+			return
+		end
+		if path_under(canon, c) and (not best or #c > #best) then
+			best = c
+		end
+	end
+	if state.root then
+		consider(state.root)
+	end
+	for r in pairs(state.active_roots or {}) do
+		consider(r)
+	end
+	return best or dirname(canon)
+end
+
+local function roots_from_data(data)
+	local roots, seen = {}, {}
+	local function add(r)
+		if type(r) ~= "string" or r == "" then
+			return
+		end
+		local c = M.canonical_source(r) or r
+		if not seen[c] then
+			seen[c] = true
+			roots[#roots + 1] = c
+		end
+	end
+	if type(data) == "table" then
+		if type(data.roots) == "table" then
+			for _, r in ipairs(data.roots) do
+				add(r)
+			end
+		end
+		add(data.root)
+	end
+	table.sort(roots)
+	return roots
+end
+
+local function merge_roots(...)
+	local out, seen = {}, {}
+	for i = 1, select("#", ...) do
+		local list = select(i, ...)
+		for _, r in ipairs(type(list) == "table" and list or {}) do
+			if type(r) == "string" and r ~= "" then
+				local c = M.canonical_source(r) or r
+				if not seen[c] then
+					seen[c] = true
+					out[#out + 1] = c
+				end
+			end
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+local function roots_for_source(source)
+	local canon = M.canonical_source(source)
+	local out, seen = {}, {}
+	local function add(r)
+		if type(r) ~= "string" or r == "" then
+			return
+		end
+		local c = M.canonical_source(r) or r
+		if not seen[c] then
+			seen[c] = true
+			out[#out + 1] = c
+		end
+	end
+	if not canon then
+		return out
+	end
+	if is_virtual(canon) then
+		add(state.root)
+	else
+		add(M.project_root_for(canon))
+		if state.root and not is_broad_root(state.root) and path_under(canon, state.root) then
+			add(state.root)
+		end
+		for r in pairs(state.active_roots or {}) do
+			if not is_broad_root(r) and path_under(canon, r) then
+				add(r)
+			end
+		end
+	end
+	table.sort(out)
+	return out
+end
+
 local function get_core()
 	local ok, core = pcall(require, "dap-core")
 	if ok then
@@ -235,6 +460,59 @@ end
 
 local function item_sig(item)
 	return stable_encode(item, {})
+end
+
+local function deep_copy(v, seen)
+	if type(v) ~= "table" then
+		return v
+	end
+	seen = seen or {}
+	if seen[v] then
+		return seen[v]
+	end
+	local out = {}
+	seen[v] = out
+	for k, val in pairs(v) do
+		out[k] = deep_copy(val, seen)
+	end
+	return out
+end
+
+--- 规范化持久化条目里的 source.path（/tmp 与 /private/tmp 等 symlink 变体合并）。
+local function canonicalize_item(item)
+	if type(item) ~= "table" then
+		return item
+	end
+	local out = deep_copy(item)
+	local p = out.payload
+	if type(p) == "table" and type(p.source) == "table" and type(p.source.path) == "string" then
+		p.source.path = M.canonical_source(p.source.path) or p.source.path
+	end
+	return out
+end
+
+--- 规范化整个分片数据，并按规范化后的完整签名去重（避免同一断点在磁盘上出现两份）。
+local function canonicalize_data(data)
+	if type(data) ~= "table" then
+		return data
+	end
+	local out = deep_copy(data)
+	if type(out.source) == "string" then
+		out.source = M.canonical_source(out.source) or out.source
+	end
+	if type(out.breakpoints) == "table" then
+		local list, seen = {}, {}
+		for _, it in ipairs(out.breakpoints) do
+			local c = canonicalize_item(it)
+			local sig = item_sig(c)
+			if not seen[sig] then
+				seen[sig] = true
+				list[#list + 1] = c
+			end
+		end
+		out.breakpoints = list
+	end
+	return out
 end
 
 local function items_map(list)
@@ -366,70 +644,75 @@ local function add_items_to_shard(path, items, meta)
 	local data, existing = read_shard_items(path)
 	local merged = items_map(existing or {})
 	for _, it in ipairs(items) do
-		local k = item_key(it)
+		local c = canonicalize_item(it)
+		local k = item_key(c)
 		if merged[k] == nil then
-			merged[k] = it
+			merged[k] = c
 		end
 	end
 	local list = map_to_list(merged)
+	local source = type(data) == "table" and data.source or nil
+	local roots = roots_from_data(data)
+	if meta then
+		if meta.source and not source then
+			source = meta.source
+		end
+		roots = merge_roots(roots, meta.roots, meta.root and { meta.root } or nil)
+	end
 	local out_data = {
 		version = type(data) == "table" and data.version or VERSION,
-		source = type(data) == "table" and data.source or nil,
-		root = type(data) == "table" and data.root or nil,
+		source = source,
+		roots = roots,
 		breakpoints = list,
 	}
-	if meta then
-		if meta.source and not out_data.source then
-			out_data.source = meta.source
-		end
-		if meta.root and not out_data.root then
-			out_data.root = meta.root
-		end
+	if not source and roots[1] then
+		out_data.root = roots[1]
 	end
 	return write_shard_data(path, out_data)
 end
 
 -- 迁移旧版按 cwd 的断点文件：源断点拆到 files/，当前 root 的无源断点移到 workspace/；
--- 其他 root 的旧文件保留其中尚未迁移的无源断点，等从那个 root 启动时再迁移。
+-- 其他 root 的旧文件原样保留，等切到那个 root 时再迁移（迁移时才能知道它属于哪个 root）。
 local function migrate_legacy(dir, root, raw_root)
 	local files = list_json_in(dir)
 	if #files == 0 then
 		return 0
 	end
+	local root_label = M.canonical_source(root) or tostring(root)
 	local current_legacy = M.legacy_file_for(root, dir)
 	local raw_legacy = raw_root and M.legacy_file_for(raw_root, dir) or nil
 	local moved_total = 0
 	for _, file in ipairs(files) do
-		local data, items = read_shard_items(file)
-		if items and #items > 0 then
-			local is_current = file == current_legacy or file == raw_legacy
-			local by_shard, remaining = {}, {}
-			for _, item in ipairs(items) do
-				local p = type(item) == "table" and item.payload or nil
-				local src = type(p) == "table" and type(p.source) == "table" and p.source.path or nil
-				if type(src) == "string" and src ~= "" then
-					local canon = M.canonical_source(src) or src
-					local target = M.shard_for(canon, dir)
-					local bucket = by_shard[target]
-					if not bucket then
-						bucket = { items = {}, meta = { source = canon } }
-						by_shard[target] = bucket
+		local is_current = file == current_legacy or file == raw_legacy
+		if is_current then
+			local data, items = read_shard_items(file)
+			if items and #items > 0 then
+				local by_shard = {}
+				for _, item in ipairs(items) do
+					local p = type(item) == "table" and item.payload or nil
+					local src = type(p) == "table" and type(p.source) == "table" and p.source.path or nil
+					if type(src) == "string" and src ~= "" then
+						local canon = M.canonical_source(src) or src
+						local target = M.shard_for(canon, dir)
+						local bucket = by_shard[target]
+						if not bucket then
+							bucket = {
+								items = {},
+								meta = { source = canon, roots = { root_label } },
+							}
+							by_shard[target] = bucket
+						end
+						bucket.items[#bucket.items + 1] = item
+					else
+						local target = M.workspace_file_for(root, dir)
+						local bucket = by_shard[target]
+						if not bucket then
+							bucket = { items = {}, meta = { roots = { root_label } } }
+							by_shard[target] = bucket
+						end
+						bucket.items[#bucket.items + 1] = item
 					end
-					bucket.items[#bucket.items + 1] = item
-				elseif is_current then
-					local target = M.workspace_file_for(root, dir)
-					local bucket = by_shard[target]
-					if not bucket then
-						bucket = { items = {}, meta = { root = M.canonical_source(root) or root } }
-						by_shard[target] = bucket
-					end
-					bucket.items[#bucket.items + 1] = item
-				else
-					remaining[#remaining + 1] = item
 				end
-			end
-			local moved = #items - #remaining
-			if moved > 0 then
 				local all_ok = true
 				for target, bucket in pairs(by_shard) do
 					local ok = add_items_to_shard(target, bucket.items, bucket.meta)
@@ -438,19 +721,12 @@ local function migrate_legacy(dir, root, raw_root)
 					end
 				end
 				if all_ok then
-					moved_total = moved_total + moved
-					if #remaining == 0 then
-						pcall(os.remove, file)
-					else
-						write_shard_data(file, {
-							version = type(data) == "table" and data.version or VERSION,
-							breakpoints = remaining,
-						})
-					end
+					moved_total = moved_total + #items
+					pcall(os.remove, file)
 				end
+			elseif type(data) == "table" and (items == nil or #items == 0) then
+				pcall(os.remove, file)
 			end
-		elseif type(data) == "table" then
-			pcall(os.remove, file)
 		end
 	end
 	return moved_total
@@ -472,22 +748,46 @@ local function notify_error(err, opts)
 	end
 end
 
-local function load_shard_into_core(path, baseline)
+local function load_shard_into_core(path)
+	local data = read_shard_raw(path)
+	if not data then
+		return 0
+	end
+	local canon_data = canonicalize_data(data)
 	local core = get_core()
 	if not core then
 		return 0
 	end
-	local data, items = read_shard_items(path)
-	if not data then
+	local ok_bps, bps = pcall(core.breakpoints)
+	if
+		not ok_bps
+		or type(bps) ~= "table"
+		or not bps.store
+		or not bps.registry
+		or not bps.persist
+	then
 		return 0
 	end
-	local count = core.load_breakpoints(path)
+	local before = {}
+	for _, bp in ipairs(bps.store:list()) do
+		before[bp.id] = true
+	end
+	local count = bps.persist.load(bps.store, bps.registry, canon_data)
 	if type(count) ~= "number" then
 		count = 0
 	end
-	if type(items) == "table" then
-		baseline[path] = items_map(items)
+	local ids = {}
+	for _, bp in ipairs(bps.store:list()) do
+		if not before[bp.id] then
+			ids[#ids + 1] = bp.id
+		end
 	end
+	state.baseline[path] = items_map(canon_data.breakpoints or {})
+	state.loaded[path] = {
+		ids = ids,
+		roots = roots_from_data(canon_data),
+		source = canon_data.source,
+	}
 	return count
 end
 
@@ -505,17 +805,18 @@ local function group_desired(core)
 	local root = state.root or default_root()
 	local root_label = M.canonical_source(root) or tostring(root)
 	local wsfile = M.workspace_file_for(root, dir)
-	for _, item in ipairs(data.breakpoints or {}) do
+	for _, raw_item in ipairs(data.breakpoints or {}) do
+		local item = canonicalize_item(raw_item)
 		local p = type(item) == "table" and item.payload or nil
 		local src = type(p) == "table" and type(p.source) == "table" and p.source.path or nil
 		local path, meta
 		if type(src) == "string" and src ~= "" then
 			local canon = M.canonical_source(src) or src
 			path = M.shard_for(canon, dir)
-			meta = { source = canon }
+			meta = { source = canon, roots = roots_for_source(canon) }
 		else
 			path = wsfile
-			meta = { root = root_label }
+			meta = { roots = merge_roots({ root_label }) }
 		end
 		local g = grouped[path]
 		if not g then
@@ -580,7 +881,11 @@ local function save_now(opts)
 	for _, path in ipairs(paths) do
 		local base = state.baseline[path] or {}
 		local disk_data, disk_items = read_shard_items(path)
-		local theirs = items_map(disk_items or {})
+		local canon_disk_items = {}
+		for _, it in ipairs(disk_items or {}) do
+			canon_disk_items[#canon_disk_items + 1] = canonicalize_item(it)
+		end
+		local theirs = items_map(canon_disk_items)
 		local group = grouped[path]
 		local ours = group and items_map(group.items) or {}
 		local merged = merge_three_way(base, ours, theirs)
@@ -590,27 +895,28 @@ local function save_now(opts)
 			state.baseline[path] = nil
 		else
 			local meta = group and group.meta or {}
+			local source = type(disk_data) == "table" and disk_data.source or nil
+			if type(source) == "string" and source ~= "" then
+				source = M.canonical_source(source) or source
+			else
+				source = nil
+			end
+			source = source or meta.source
+			local roots = merge_roots(roots_from_data(disk_data), meta.roots)
+			if not source and #roots == 0 then
+				roots = merge_roots({ state.root })
+			end
+			if source and #roots == 0 then
+				roots = roots_for_source(source)
+			end
 			local out_data = {
 				version = type(disk_data) == "table" and disk_data.version or VERSION,
-				source = type(disk_data) == "table" and disk_data.source or nil,
-				root = type(disk_data) == "table" and disk_data.root or nil,
+				source = source,
+				roots = roots,
 				breakpoints = merged_list,
 			}
-			if meta.source and not out_data.source then
-				out_data.source = meta.source
-			end
-			if meta.root and not out_data.root then
-				out_data.root = meta.root
-			end
-			if not out_data.source and not out_data.root then
-				local first = merged_list[1]
-				local p = type(first) == "table" and type(first.payload) == "table" and first.payload or nil
-				local src = type(p) == "table" and type(p.source) == "table" and p.source.path or nil
-				if type(src) == "string" and src ~= "" then
-					out_data.source = M.canonical_source(src) or src
-				else
-					out_data.root = M.canonical_source(state.root) or tostring(state.root)
-				end
+			if not source and roots[1] then
+				out_data.root = roots[1]
 			end
 			local ok, werr = write_shard_data(path, out_data)
 			if ok then
@@ -649,28 +955,202 @@ local function schedule_save()
 	end)
 end
 
---- 读取所有源文件分片 + 当前 root 的 workspace 分片（追加到 store）。
-function M.load(opts)
-	opts = opts or {}
-	local dir = state.dir or default_dir()
-	local root = opts.root or state.root or default_root()
-	local core = get_core()
-	if not core then
+local function add_active_root(roots, r)
+	if type(r) ~= "string" or r == "" then
+		return
+	end
+	local c = M.canonical_source(r) or r
+	if c and c ~= "" then
+		roots[c] = true
+	end
+end
+
+--- 重算活动范围：当前 workspace root + 已加载 buffer 的项目根 + 活跃会话的 cwd/root。
+local function refresh_active_sets()
+	local roots, sources = {}, {}
+	add_active_root(roots, state.root)
+	if vim and vim.api and vim.api.nvim_list_bufs and vim.api.nvim_buf_is_loaded and vim.api.nvim_buf_get_name then
+		local ok_bufs, bufs = pcall(vim.api.nvim_list_bufs)
+		if ok_bufs and type(bufs) == "table" then
+			for _, buf in ipairs(bufs) do
+				local ok_loaded, loaded = pcall(vim.api.nvim_buf_is_loaded, buf)
+				if ok_loaded and loaded then
+					local ok_name, name = pcall(vim.api.nvim_buf_get_name, buf)
+					if ok_name and type(name) == "string" and name ~= "" then
+						local canon = M.canonical_source(name)
+						if canon then
+							sources[canon] = true
+							if not is_virtual(canon) then
+								add_active_root(roots, M.project_root_for(canon))
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	for _, list in pairs(state.session_roots or {}) do
+		for _, r in ipairs(list) do
+			add_active_root(roots, r)
+		end
+	end
+	state.active_roots = roots
+	state.active_sources = sources
+end
+
+local function shard_source(data)
+	if type(data) ~= "table" then
+		return nil
+	end
+	if type(data.source) == "string" and data.source ~= "" then
+		return M.canonical_source(data.source) or data.source
+	end
+	for _, it in ipairs(type(data.breakpoints) == "table" and data.breakpoints or {}) do
+		local p = type(it) == "table" and it.payload or nil
+		local src = type(p) == "table" and type(p.source) == "table" and p.source.path or nil
+		if type(src) == "string" and src ~= "" then
+			return M.canonical_source(src) or src
+		end
+	end
+	return nil
+end
+
+local function shard_is_active(path, data)
+	local src = shard_source(data)
+	local roots = roots_from_data(data)
+	if src then
+		if state.active_sources[src] then
+			return true
+		end
+		if #roots > 0 then
+			for _, r in ipairs(roots) do
+				if state.active_roots[r] then
+					return true
+				end
+			end
+			return false
+		end
+		-- 旧分片没有 roots 元数据：按源路径/推断项目根兼容判定
+		local derived = M.project_root_for(src)
+		if derived and state.active_roots[derived] then
+			return true
+		end
+		for r in pairs(state.active_roots) do
+			if not is_broad_root(r) and path_under(src, r) then
+				return true
+			end
+		end
+		return false
+	end
+	local wsfile = M.workspace_file_for(state.root, state.dir)
+	if path == wsfile then
+		return true
+	end
+	for _, r in ipairs(roots) do
+		if state.active_roots[r] then
+			return true
+		end
+	end
+	return false
+end
+
+local function sync_active()
+	if not state.enabled then
 		return 0
 	end
-	local count = 0
-	local baseline = opts.baseline or state.baseline
+	local dir = state.dir or default_dir()
+	local desired = {}
 	for _, file in ipairs(list_json_in(dir .. "/files")) do
-		count = count + load_shard_into_core(file, baseline)
+		local data = read_shard_raw(file)
+		if data and shard_is_active(file, data) then
+			desired[file] = true
+		end
 	end
-	local wsfile = M.workspace_file_for(root, dir)
+	local wsfile = M.workspace_file_for(state.root, dir)
 	if read_shard_raw(wsfile) then
-		count = count + load_shard_into_core(wsfile, baseline)
+		desired[wsfile] = true
+	end
+
+	local removals = {}
+	for path in pairs(state.loaded) do
+		if not desired[path] then
+			removals[#removals + 1] = path
+		end
+	end
+	table.sort(removals)
+	if #removals > 0 then
+		if not state.suppress then
+			save_now({ force = true })
+		end
+		local prev_suppress = state.suppress
+		state.suppress = true
+		local core = get_core()
+		local ok_bps, bps = false, nil
+		if core then
+			ok_bps, bps = pcall(core.breakpoints)
+		end
+		if ok_bps and type(bps) == "table" and bps.store then
+			for _, path in ipairs(removals) do
+				local entry = state.loaded[path]
+				for _, id in ipairs(entry and entry.ids or {}) do
+					if bps.store:get(id) then
+						bps.store:remove(id)
+					end
+				end
+				state.loaded[path] = nil
+				state.baseline[path] = nil
+			end
+		else
+			for _, path in ipairs(removals) do
+				state.loaded[path] = nil
+				state.baseline[path] = nil
+			end
+		end
+		state.suppress = prev_suppress
+	end
+
+	local additions = {}
+	for path in pairs(desired) do
+		if not state.loaded[path] then
+			additions[#additions + 1] = path
+		end
+	end
+	table.sort(additions)
+	local count = 0
+	if #additions > 0 then
+		local prev_suppress = state.suppress
+		state.suppress = true
+		for _, path in ipairs(additions) do
+			count = count + load_shard_into_core(path)
+		end
+		state.suppress = prev_suppress
 	end
 	return count
 end
 
---- 切换 workspace root（只影响无 source 的断点；不再清空/替换源文件断点）。
+local function refresh_and_sync()
+	if not state.enabled then
+		return 0
+	end
+	refresh_active_sets()
+	return sync_active()
+end
+
+--- 读取当前活动范围内的源文件分片 + 当前 root 的 workspace 分片（追加到 store）。
+function M.load(opts)
+	opts = opts or {}
+	if opts.root then
+		state.root = M.canonical_source(opts.root) or opts.root
+	end
+	local prev_suppress = state.suppress
+	state.suppress = true
+	refresh_active_sets()
+	local count = sync_active()
+	state.suppress = prev_suppress
+	return count
+end
+
+--- 切换 workspace root：保存旧 root 的断点，失活旧范围分片（不删磁盘文件），加载新范围。
 function M.switch(root, opts)
 	opts = opts or {}
 	root = M.canonical_source(root or default_root()) or default_root()
@@ -679,13 +1159,11 @@ function M.switch(root, opts)
 	end
 	save_now({ force = true })
 	state.root = root
-	local count = 0
-	local wsfile = M.workspace_file_for(root, state.dir)
-	if read_shard_raw(wsfile) then
-		state.suppress = true
-		count = load_shard_into_core(wsfile, state.baseline)
-		state.suppress = false
-	end
+	local prev_suppress = state.suppress
+	state.suppress = true
+	refresh_active_sets()
+	local count = sync_active()
+	state.suppress = prev_suppress
 	return count
 end
 
@@ -731,9 +1209,14 @@ function M.setup(opts)
 	local raw_root = opts.root or default_root()
 	state.root = M.canonical_source(raw_root) or raw_root
 	state.baseline = {}
+	state.loaded = {}
+	state.active_roots = {}
+	state.active_sources = {}
+	state.session_roots = {}
 	state.suppress = true
 	local migrated = migrate_legacy(state.dir, state.root, raw_root)
-	local count = M.load({ root = state.root })
+	refresh_active_sets()
+	local count = sync_active()
 	state.suppress = false
 	if count > 0 or migrated > 0 then
 		local ok, log = pcall(require, "dap-core.log")
@@ -763,6 +1246,67 @@ function M.setup(opts)
 			end)
 			state.handles[#state.handles + 1] = h
 		end
+
+		local function collect_roots(payload)
+			local roots, seen = {}, {}
+			local function add(r)
+				if type(r) ~= "string" or r == "" then
+					return
+				end
+				local c = M.canonical_source(r)
+				if c and c ~= "" and not seen[c] then
+					seen[c] = true
+					roots[#roots + 1] = c
+				end
+			end
+			if type(payload) ~= "table" then
+				return roots
+			end
+			add(payload.workspace_folder)
+			local spec = payload.spec
+			if type(spec) == "table" then
+				if type(spec.arguments) == "table" then
+					add(spec.arguments.cwd)
+				end
+				if type(spec.transport) == "table" then
+					add(spec.transport.cwd)
+				end
+			end
+			return roots
+		end
+
+		local function set_session_roots(payload)
+			if type(payload) ~= "table" or payload.session_id == nil then
+				return
+			end
+			local roots = collect_roots(payload)
+			-- session.restarted(mode=request) 不带 spec：保留已记录的 root，避免误失活。
+			if #roots > 0 or state.session_roots[payload.session_id] == nil then
+				state.session_roots[payload.session_id] = roots
+			end
+		end
+
+		local function clear_session_roots(payload)
+			if type(payload) ~= "table" or payload.session_id == nil then
+				return
+			end
+			state.session_roots[payload.session_id] = nil
+		end
+
+		for _, ev in ipairs({ "session.closed", "session.exited", "session.terminated" }) do
+			local h = core.on(ev, function(payload)
+				clear_session_roots(payload)
+				refresh_and_sync()
+			end)
+			state.handles[#state.handles + 1] = h
+		end
+		for _, ev in ipairs({ "session.launching", "session.restarted" }) do
+			local h = core.on(ev, function(payload)
+				set_session_roots(payload)
+				refresh_and_sync()
+			end)
+			state.handles[#state.handles + 1] = h
+		end
 	end
 	if vim and vim.api and vim.api.nvim_create_augroup then
 		state.augroup = vim.api.nvim_create_augroup("DapCoreBreakpointState", { clear = true })
@@ -771,6 +1315,22 @@ function M.setup(opts)
 			callback = function()
 				cancel_timer()
 				save_now({ force = true })
+			end,
+		})
+		for _, ev in ipairs({ "BufEnter", "BufWinEnter", "BufDelete", "BufWipeout", "BufFilePost" }) do
+			vim.api.nvim_create_autocmd(ev, {
+				group = state.augroup,
+				callback = function()
+					refresh_and_sync()
+				end,
+			})
+		end
+		vim.api.nvim_create_autocmd("DirChanged", {
+			group = state.augroup,
+			callback = function()
+				if vim.fn and vim.fn.getcwd then
+					M.switch(vim.fn.getcwd())
+				end
 			end,
 		})
 	end

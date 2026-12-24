@@ -78,28 +78,24 @@ check(
 check(bp ~= nil and bp.payload.condition == "x > 0" and bp.payload.hit_condition == "3", "恢复条件与命中次数")
 check(bp ~= nil and bp.status == "pending", "恢复后状态为 pending（无会话）", bp and bp.status)
 
--- 子进程真正重启：故意把 cwd 换到 /，仍应从 files/ 分片恢复同一文件断点。
-local child = vim.fn.tempname() .. ".lua"
+-- 子进程真正重启：cwd=/、root=/ 且未打开该项目 buffer 时，失活分片不加载（但磁盘文件保留）。
+local canonical_script = bs.canonical_source(script)
+local child_nobuf = vim.fn.tempname() .. ".lua"
 vim.fn.writefile({
-	"local project = " .. vim.inspect(project),
-	"local script = " .. vim.inspect(script),
-	"local file = " .. vim.inspect(file),
 	"vim.cmd('cd /')",
 	"local core = require('dap-core')",
 	"core.setup({ breakpoint_state = false, watch_state = false })",
 	"local bs = require('dap-ext.breakpoint_state')",
 	"bs.setup({ dir = " .. vim.inspect(state_dir) .. ", root = '/', notify = false })",
 	"local snap = core.snapshot()",
-	"local bp = snap.breakpoints.list[1]",
-	"if snap.breakpoints.count == 1 and bp and bp.payload.condition == 'x > 0' and bp.payload.line == 2",
-	"  and bp.payload.source.path == script then",
+	"if snap.breakpoints.count == 0 and vim.fn.filereadable(" .. vim.inspect(file) .. ") == 1 then",
 	"  print('CHILD_OK')",
 	"else",
 	"  print('CHILD_FAIL ' .. vim.inspect(snap.breakpoints))",
 	"end",
 	"vim.cmd('qa!')",
-}, child)
-local out = vim.fn.system({
+}, child_nobuf)
+local out_nobuf = vim.fn.system({
 	vim.v.progpath,
 	"--headless",
 	"-u",
@@ -107,9 +103,55 @@ local out = vim.fn.system({
 	"--cmd",
 	"set rtp+=" .. repo,
 	"-l",
-	child,
+	child_nobuf,
 })
-check(out:find("CHILD_OK", 1, true) ~= nil, "不同 cwd 的新进程仍恢复断点", out)
+check(out_nobuf:find("CHILD_OK", 1, true) ~= nil, "无活动 buffer/会话时不同 cwd 不恢复失活分片", out_nobuf)
+
+-- 子进程打开源文件 buffer 后，即使 cwd=/、root=/ 也能恢复该文件断点。
+local child_buf = vim.fn.tempname() .. ".lua"
+vim.fn.writefile({
+	"vim.cmd('cd /')",
+	"vim.cmd('edit ' .. vim.fn.fnameescape(" .. vim.inspect(script) .. "))",
+	"local core = require('dap-core')",
+	"core.setup({ breakpoint_state = false, watch_state = false })",
+	"local bs = require('dap-ext.breakpoint_state')",
+	"bs.setup({ dir = " .. vim.inspect(state_dir) .. ", root = '/', notify = false })",
+	"local snap = core.snapshot()",
+	"local bp = snap.breakpoints.list[1]",
+	"if snap.breakpoints.count == 1 and bp and bp.payload.condition == 'x > 0' and bp.payload.line == 2",
+	"  and bp.payload.source.path == " .. vim.inspect(canonical_script) .. " then",
+	"  print('CHILD_OK')",
+	"else",
+	"  print('CHILD_FAIL ' .. vim.inspect(snap.breakpoints))",
+	"end",
+	"vim.cmd('qa!')",
+}, child_buf)
+local out_buf = vim.fn.system({
+	vim.v.progpath,
+	"--headless",
+	"-u",
+	"NONE",
+	"--cmd",
+	"set rtp+=" .. repo,
+	"-l",
+	child_buf,
+})
+check(out_buf:find("CHILD_OK", 1, true) ~= nil, "打开源文件 buffer 后跨 cwd 可恢复断点", out_buf)
+
+-- 活动范围切换：切到无关 root 时从 store 移除但磁盘分片保留；打开 buffer 或切回 root 恢复。
+local other_root = vim.fn.tempname() .. "_other"
+vim.fn.mkdir(other_root, "p")
+local switched = bs.switch(other_root)
+check(switched == 0 and core.snapshot().breakpoints.count == 0, "切到无关 root 后失活分片从 store 移除")
+check(vim.fn.filereadable(file) == 1, "失活不会删除磁盘分片")
+local raw_meta = io.open(file, "r") and io.open(file, "r"):read("*a") or ""
+check(raw_meta:find('"roots"', 1, true) ~= nil, "分片带 roots 元数据", raw_meta)
+vim.cmd("edit " .. vim.fn.fnameescape(script))
+check(core.snapshot().breakpoints.count == 1, "打开活动源文件 buffer 后重新加载分片")
+vim.cmd("bwipeout!")
+check(core.snapshot().breakpoints.count == 0, "关闭 buffer 后失活分片再次移除")
+bs.switch(project)
+check(core.snapshot().breakpoints.count == 1, "切回原 root 后恢复断点")
 
 -- 多实例合并：模拟另一个 Neovim 在本实例加载后往同一分片追加断点，本实例再写不得覆盖它。
 local ok_add2 = core.apply({
@@ -170,6 +212,12 @@ check(
 	vim.fn.filereadable(bs.workspace_file_for(project2, state_dir2)) == 1,
 	"无源断点已迁移到 workspace 分片"
 )
+local wsraw = io.open(bs.workspace_file_for(project2, state_dir2), "r")
+local wsjson = wsraw and wsraw:read("*a") or ""
+if wsraw then
+	wsraw:close()
+end
+check(wsjson:find('"roots"', 1, true) ~= nil, "迁移后的 workspace 分片带 roots 元数据", wsjson)
 
 if #failures > 0 then
 	print("FAILURES: " .. #failures)

@@ -696,7 +696,8 @@ function M.apply(ctx, intent)
 			cfg = ctx.configs:merge(cfg, intent.overrides)
 		end
 		local adapter_type = intent.adapter or cfg.type
-		local spec, err = ctx.adapters.resolve(adapter_type, cfg, ctx.config_context())
+		local config_context = ctx.config_context()
+		local spec, err = ctx.adapters.resolve(adapter_type, cfg, config_context)
 		if not spec then
 			return nil, err
 		end
@@ -723,7 +724,11 @@ function M.apply(ctx, intent)
 			return nil, serr
 		end
 		-- 回填最后一次解析结果：UI/AI 需要知道"实际发了什么"（变量替换后）
-		ctx.bus:emit("session.launching", { spec = spec, session_id = target.id })
+		ctx.bus:emit("session.launching", {
+			spec = spec,
+			session_id = target.id,
+			workspace_folder = type(config_context) == "table" and config_context.cwd or nil,
+		})
 		return { phase = target:phase(), spec = spec, session_id = target.id }
 	elseif intent.type == "config.add" then
 		local res, err = ctx.configs:add(intent.config)
